@@ -16,12 +16,18 @@
 
 - `Sources/GlasslightApp.swift` — 入口，TabView（系统自动玻璃标签栏）
 - `Sources/Models.swift` — App 模块模型与候选名单
-- `Sources/Engine.swift` — 引擎协议（检查/开启/还原），当前为演示实现，
-  后续桥接开源核心模块（GPL-3.0，保留署名）
+- `Sources/Engine.swift` — 状态层：经 IoSBosed 注册表分发核心动作
+  （inspect/enable/disable/restore）；当前微信已接通真实核心，
+  其余 App 标注“核心接入中”并禁用开关
+- `Sources/ModuleDetailView.swift` — App 详情页：警告、开关、检查状态、
+  操作结果、配置说明、操作日志
+- `Sources/Core/ObjC/` — GPL-3.0 开源核心（GlassForSlabs，含 IoSBosed、
+  hotd0g、worse_query 及各上游），经 `Glasslight-Bridging-Header.h` 桥接；
+  许可证见根目录 `LICENSE` 与包内 `Resources/LICENSE`、
+  `Resources/OpenSourceNotice.txt`。免费开源，禁止倒卖与付费代装
 - `Sources/HomeView.swift` — 大玻璃首页
 - `Sources/ExploreView.swift` — 探索：待验证候选 App
-- `Sources/SafetyView.swift` — 安全：通道状态、备份与还原
-- `Sources/AboutView.swift` — 关于与开源致谢
+- `Sources/SafetyView.swift` — 设置：通道状态、备份状态（开启备份锁定，关开关还原解锁）、须知、关于
 - `Sources/Theme.swift` — 极光背景与卡片样式
 
 ## 构建

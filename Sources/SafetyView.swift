@@ -16,8 +16,8 @@ struct SafetyView: View {
                     section("状态") {
                         row(icon: "antenna.radiowaves.left.and.right", color: .green,
                             title: "通道状态", detail: "点亮开关要走的系统通道。显示“正常”才能操作；显示“异常”时先重启手机再试，仍异常多半是系统升级把通道堵上了。",
-                            value: store.channelHealthy ? "正常" : "异常",
-                            valueColor: store.channelHealthy ? .green : .red)
+                            value: channelValue,
+                            valueColor: channelColor)
                         divider
                         row(icon: "iphone", color: .blue,
                             title: "系统版本", detail: "当前系统在已验证范围内。升级系统前请先确认新版本仍可用，漏洞被修补后本工具可能整体失效。", value: "已适配")
@@ -37,10 +37,10 @@ struct SafetyView: View {
 
                     section("关于") {
                         row(icon: "sparkles", color: .cyan,
-                            title: "大玻璃 BigGlass", detail: "给直板 iPhone 的液态玻璃开关。界面与品牌为本项目原创，免费开源，禁止倒卖与付费代装。", value: "v1.0")
+                            title: "大玻璃 BigGlass", detail: "给直板 iPhone 的液态玻璃开关。界面与品牌为本项目原创，核心基于 GPL-3.0 开源项目。免费开源，禁止倒卖与付费代装。", value: "v0.2.0")
                         divider
                         row(icon: "heart.fill", color: .red,
-                            title: "开源致谢", detail: "核心模块基于开源项目 GlassForSlabs、LiquidGlassHelper 与 hotd0g，遵循 GPL-3.0。修改可能触发目标 App 风控，重要账号请谨慎。", value: "GPL-3.0")
+                            title: "开源致谢", detail: "核心模块基于开源项目 GlassForSlabs（含 IoSBosed、hotd0g、worse_query 及 WCLab 等上游），遵循 GPL-3.0，完整许可证与致谢见包内 LICENSE 与 OpenSourceNotice.txt。修改可能触发目标 App 风控，重要账号请谨慎。", value: "GPL-3.0")
                     }
 
 
@@ -51,12 +51,29 @@ struct SafetyView: View {
         }
     }
 
-    /// 每个 App 单独备份、单独还原；不满意玻璃效果就还原回原样。
+    private var channelValue: String {
+        switch store.channelState {
+        case .unknown: return "未检查"
+        case .ok: return "正常"
+        case .bad: return "异常"
+        }
+    }
+
+    private var channelColor: Color {
+        switch store.channelState {
+        case .unknown: return .secondary
+        case .ok: return .green
+        case .bad: return .red
+        }
+    }
+
+    /// 备份是开关动作的一部分：开启时备份并锁定，关闭开关即还原解锁。
+    /// 这里只如实展示本机确有备份的 App，还原走各 App 详情页的开关。
     private var backupList: some View {
         VStack(alignment: .leading, spacing: 0) {
             let backed = store.apps.filter { store.backupIDs.contains($0.id) }
             if backed.isEmpty {
-                Text("点亮 App 时会自动备份它的原始配置，备份会出现在这里，可单独还原。")
+                Text("暂无备份。开启某个 App 的液态玻璃时，会自动备份它的原始配置并锁定缓存；关闭开关即还原原始设置并解锁。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 14)
@@ -67,32 +84,20 @@ struct SafetyView: View {
                         AppIconView(app: app, size: 38)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(app.name).font(.body)
-                            Text("已备份原始配置").font(.caption).foregroundStyle(.secondary)
+                            Text(app.state == .on ? "已备份 · 缓存已锁定" : "已备份原始配置")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button("还原") { store.restore(app) }
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.purple)
-                            .padding(.horizontal, 14).padding(.vertical, 7)
-                            .background(Color.purple.opacity(0.12), in: Capsule())
-                            .disabled(store.busyIDs.contains(app.id))
+                        Text("关开关还原")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
                     if app.id != backed.last?.id { divider }
                 }
-                divider
-                Button {
-                    store.restoreAll()
-                } label: {
-                    Text("一键还原全部")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.purple)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                }
             }
         }
+        .onAppear { store.refreshBackups() }
     }
 
     private func section<Content: View>(_ title: String,

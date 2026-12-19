@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 默认不声明任何 entitlement（不含 App Groups，避免重签冲突白屏）；hotd0g 路线不需要 App Group。 -->
+<plist version="1.0">
+<dict/>
+</plist>

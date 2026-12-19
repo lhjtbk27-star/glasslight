@@ -20,13 +20,28 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+    dependencies:
+      - sdk: Security.framework
+      - sdk: FileProvider.framework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.glasslight.app
-        MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.2.0"
+        CURRENT_PROJECT_VERSION: "2"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_ENTITLEMENTS: Glasslight.entitlements
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/Core/Glasslight-Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - $(SRCROOT)/Sources/Core/ObjC
+          - $(SRCROOT)/Sources/Core/ObjC/IoSBosed
+        OTHER_CFLAGS:
+          - -Wno-deprecated-declarations
+          - -Wno-arc-performSelector-leaks
+          - -Wno-format
+        OTHER_LDFLAGS:
+          - -lz
+          - -lsqlite3

@@ -10,9 +10,10 @@ struct HomeView: View {
     private let columns = [GridItem(.flexible(), spacing: 12),
                            GridItem(.flexible(), spacing: 12)]
 
-    private var operable: [GlassApp] { store.apps.filter { $0.state != .readOnly } }
+    private var operable: [GlassApp] { store.operable }
 
     var body: some View {
+        NavigationStack {
         ZStack {
             AuroraBackground()
             ScrollView {
@@ -23,7 +24,7 @@ struct HomeView: View {
                     if editing { batchBar }
                     LazyVGrid(columns: columns, spacing: 12) {
                         ForEach(store.apps) { app in
-                            AppCard(app: app,
+                            let card = AppCard(app: app,
                                     busy: store.busyIDs.contains(app.id),
                                     editing: editing,
                                     selected: selected.contains(app.id),
@@ -33,6 +34,12 @@ struct HomeView: View {
                                     }) {
                                 store.toggle(app)
                             }
+                            if editing {
+                                card
+                            } else {
+                                NavigationLink(value: app.id) { card }
+                                    .buttonStyle(.plain)
+                            }
                         }
                     }
                 }
@@ -40,6 +47,10 @@ struct HomeView: View {
                 .padding(.bottom, 24)
                 .animation(.spring(duration: 0.35), value: editing)
             }
+        }
+        .navigationDestination(for: String.self) { id in
+            ModuleDetailView(appID: id)
+        }
         }
     }
 
@@ -50,10 +61,25 @@ struct HomeView: View {
                 .foregroundStyle(
                     LinearGradient(colors: [.cyan, .blue, .purple],
                                    startPoint: .leading, endPoint: .trailing))
-            Label(store.channelHealthy ? "大玻璃 · 通道正常" : "大玻璃 · 通道异常",
-                  systemImage: store.channelHealthy ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+            Label(channelText, systemImage: channelIcon)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.cyan)
+        }
+    }
+
+    private var channelText: String {
+        switch store.channelState {
+        case .unknown: return "大玻璃 · 微信已接核心"
+        case .ok: return "大玻璃 · 通道正常"
+        case .bad: return "大玻璃 · 通道异常"
+        }
+    }
+
+    private var channelIcon: String {
+        switch store.channelState {
+        case .unknown: return "sparkles"
+        case .ok: return "checkmark.circle.fill"
+        case .bad: return "exclamationmark.circle.fill"
         }
     }
 
@@ -176,7 +202,7 @@ struct AppCard: View {
             HStack(alignment: .top) {
                 AppIconView(app: app, size: 46)
                 Spacer()
-                if editing {
+                if editing && app.isCoreConnected {
                     Button(action: onSelect) {
                         Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                             .font(.title3)
@@ -192,14 +218,7 @@ struct AppCard: View {
                 .foregroundStyle(.secondary)
                 .padding(.bottom, 14)
             HStack {
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(app.state == .on ? Color.green : Color.gray.opacity(0.35))
-                        .frame(width: 7, height: 7)
-                    Text(app.state.rawValue)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                statusLabel
                 Spacer()
                 if busy {
                     ProgressView()
@@ -208,7 +227,7 @@ struct AppCard: View {
                         get: { app.state == .on },
                         set: { _ in onToggle() }))
                         .labelsHidden()
-                        .disabled(app.state == .readOnly)
+                        .disabled(!app.isCoreConnected)
                 }
             }
         }
@@ -217,5 +236,27 @@ struct AppCard: View {
         .overlay(
             RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .strokeBorder(editing && selected ? Color.blue.opacity(0.7) : .clear, lineWidth: 2))
+    }
+
+    @ViewBuilder
+    private var statusLabel: some View {
+        if !app.isCoreConnected {
+            HStack(spacing: 5) {
+                Circle().fill(Color.orange).frame(width: 7, height: 7)
+                Text(app.state == .readOnly ? "仅检查" : "核心接入中")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        } else if app.state == .warning {
+            Label("异常", systemImage: "exclamationmark.triangle.fill")
+                .font(.caption.weight(.semibold)).foregroundStyle(.orange)
+        } else {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(app.state == .on ? Color.green : Color.gray.opacity(0.35))
+                    .frame(width: 7, height: 7)
+                Text(app.state.rawValue)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 }

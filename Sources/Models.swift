@@ -5,6 +5,7 @@ enum GlassState: String {
     case off = "未开启"
     case candidate = "待验证"
     case readOnly = "仅检查"
+    case warning = "异常"
 }
 
 struct GlassApp: Identifiable {
@@ -14,6 +15,41 @@ struct GlassApp: Identifiable {
     let symbol: String
     let tint: Color
     var state: GlassState
+
+    /// 核心模块 ID（IoSBosed 注册表中的 moduleID）。
+    var coreID: String {
+        switch id {
+        case "bilibili": return "bili"
+        case "dianping": return "dp"
+        default: return id
+        }
+    }
+
+    /// 是否已接通真实核心。当前仅微信完成整链路验证接入，
+    /// 其余 App 核心代码已在包内但界面未逐个接通，开关禁用并标注“核心接入中”。
+    var isCoreConnected: Bool { id == "wechat" }
+
+    /// 详情页配置说明（事实性说明，来源为开源核心模块的实际行为）。
+    var configDetail: String {
+        switch id {
+        case "wechat":
+            return "按账号写入微信实验缓存，开启液态玻璃界面（clicfg_ios26_redesign_enabled）与 Duo 搜索样式。首次操作保存原始状态快照到本 App 的 Documents/Backups/WeChat；开启后锁定当前账号缓存防止微信回写，关闭时解锁并优先还原原始设置。"
+        default:
+            return "该 App 的核心模块已包含在包内，界面接入与真机验证进行中，暂不开放开关。"
+        }
+    }
+
+    var configNotes: [String] {
+        switch id {
+        case "wechat":
+            return ["数据位置：微信容器 Library/Caches/<账号哈希>/mmexpt（exptappkey.cache / exptappitem.cache）",
+                    "实验键：clicfg_ios26_redesign_enabled（液态玻璃界面）",
+                    "开启后锁定缓存防回写；关闭时解锁并还原原始值",
+                    "请先完全退出微信（上滑结束进程）后再操作，设置后重新打开。"]
+        default:
+            return []
+        }
+    }
 }
 
 extension GlassApp {
