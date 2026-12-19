@@ -241,10 +241,10 @@ struct AppCard: View {
 
     @ViewBuilder
     private var statusLabel: some View {
-        if !app.isCoreConnected {
+        if app.isReadOnlyCheck {
             HStack(spacing: 5) {
                 Circle().fill(Color.orange).frame(width: 7, height: 7)
-                Text(app.state == .readOnly ? "仅检查" : "核心接入中")
+                Text("仅检查")
                     .font(.caption).foregroundStyle(.secondary)
             }
         } else if app.state == .warning {

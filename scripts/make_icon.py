@@ -48,7 +48,15 @@ pts = [(cx, cy - r), (cx + r * 0.24, cy - r * 0.24), (cx + r, cy),
        (cx + r * 0.24, cy + r * 0.24), (cx, cy + r),
        (cx - r * 0.24, cy + r * 0.24), (cx - r, cy), (cx - r * 0.24, cy - r * 0.24)]
 d.polygon(pts, fill=(255, 255, 255, 220))
+import os as _os, json as _json
+_os.makedirs("Resources/Assets.xcassets/AppIcon.appiconset", exist_ok=True)
 img.save("Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png")
+# Single-size universal slot; idiom "iphone" + 1024 is invalid and Xcode
+# silently drops the icon (no CFBundleIcons, blank home-screen icon).
+with open("Resources/Assets.xcassets/AppIcon.appiconset/Contents.json", "w") as _f:
+    _json.dump({"images": [{"filename": "icon-1024.png", "idiom": "universal",
+                            "platform": "ios", "size": "1024x1024"}],
+                "info": {"author": "xcode", "version": 1}}, _f)
 print("icon ok")
 
 # ---- Fetch official, clean app icons from the App Store at build time ----

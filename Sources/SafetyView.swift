@@ -35,7 +35,7 @@ struct SafetyView: View {
 
                     section("关于") {
                         row(icon: "sparkles", color: .cyan,
-                            title: "大玻璃 BigGlass", detail: "给直板 iPhone 的液态玻璃开关。界面与品牌为本项目原创，核心基于 GPL-3.0 开源项目。免费开源，禁止倒卖与付费代装。", value: "v0.2.0")
+                            title: "大玻璃 BigGlass", detail: "给直板 iPhone 的液态玻璃开关。界面与品牌为本项目原创，核心基于 GPL-3.0 开源项目。免费开源，禁止倒卖与付费代装。", value: "v0.3.0")
                         divider
                         row(icon: "heart.fill", color: .red,
                             title: "开源致谢", detail: "核心模块基于开源项目 GlassForSlabs（含 IoSBosed、hotd0g、worse_query 及 WCLab 等上游），遵循 GPL-3.0，完整许可证与致谢见包内 LICENSE 与 OpenSourceNotice.txt。修改可能触发目标 App 风控，重要账号请谨慎。", value: "GPL-3.0")

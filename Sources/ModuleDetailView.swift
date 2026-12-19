@@ -8,6 +8,7 @@ struct ModuleDetailView: View {
     @State private var showFullLog = false
     @State private var showConfig = false
     @State private var showLog = false
+    @State private var showXHSConfirm = false
 
     private var app: GlassApp? { store.app(id: appID) }
     private var busy: Bool { store.busyIDs.contains(appID) }
@@ -21,12 +22,8 @@ struct ModuleDetailView: View {
                 if let app {
                     VStack(alignment: .leading, spacing: 16) {
                         header(app)
-                        if app.isCoreConnected {
-                            warningCard(app)
-                            controlCard(app)
-                        } else {
-                            pendingCard(app)
-                        }
+                        warningCard(app)
+                        controlCard(app)
                         backupCard(app)
                         if let outcome { outcomeCard(outcome) }
                         infoCard(app)
@@ -37,6 +34,14 @@ struct ModuleDetailView: View {
             }
             .scrollEdgeEffectStyle(.hard, for: .top)
         }
+        .alert("请先断网并完全退出小红书", isPresented: $showXHSConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("已断网并退出，继续开启") {
+                if let app { store.setToggle(app, on: true) }
+            }
+        } message: {
+            Text("请确认：已从后台彻底划掉小红书，并已打开飞行模式或关闭 Wi-Fi 与蜂窝数据。写入后保持断网打开小红书，确认玻璃出现后再恢复网络。")
+        }
         .navigationTitle(app?.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -45,7 +50,7 @@ struct ModuleDetailView: View {
         .onAppear {
             store.refreshBackups()
             // 进入详情页即只读检查一次，状态以核心返回为准。
-            if let app, app.isCoreConnected, !busy {
+            if let app, !busy {
                 store.inspect(app)
             }
         }
@@ -65,9 +70,8 @@ struct ModuleDetailView: View {
 
     @ViewBuilder
     private func statusLine(_ app: GlassApp) -> some View {
-        if !app.isCoreConnected {
-            Label(app.state == .readOnly ? "仅检查" : "核心接入中",
-                  systemImage: "hammer.fill")
+        if app.isReadOnlyCheck {
+            Label("仅只读检查", systemImage: "magnifyingglass")
                 .font(.caption.weight(.semibold)).foregroundStyle(.orange)
         } else if app.state == .on {
             Label("已开启", systemImage: "checkmark.circle.fill")
@@ -85,7 +89,7 @@ struct ModuleDetailView: View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
-            Text("请先完全退出\(app.name)，设置后再重新打开。目标 App 还在后台时改配置，旧配置会被写回。")
+            Text(app.warningText)
                 .font(.subheadline)
             Spacer()
         }
@@ -98,7 +102,8 @@ struct ModuleDetailView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("液态玻璃").font(.body.weight(.semibold))
-                    Text(app.state == .on ? "已开启" : "未开启")
+                    Text(app.isReadOnlyCheck ? "仅只读检查，不写入"
+                         : (app.state == .on ? "已开启" : "未开启"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -107,11 +112,30 @@ struct ModuleDetailView: View {
                 } else {
                     Toggle("", isOn: Binding(
                         get: { app.state == .on },
-                        set: { store.setToggle(app, on: $0) }))
+                        set: { on in
+                            if on, app.id == "xhs", app.state != .on {
+                                showXHSConfirm = true
+                            } else {
+                                store.setToggle(app, on: on)
+                            }
+                        }))
                         .labelsHidden()
+                        .disabled(app.isReadOnlyCheck)
                 }
             }
             .padding(.horizontal, 14).padding(.vertical, 12)
+
+            if app.id == "xhs" {
+                Divider().padding(.leading, 14)
+                Picker(app.state == .on ? "下次开启模式" : "开启模式",
+                       selection: $store.xhsMode) {
+                    Text("直板优化版（推荐）").tag(1)
+                    Text("全局版").tag(0)
+                }
+                .pickerStyle(.menu)
+                .disabled(busy)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+            }
 
             Divider().padding(.leading, 14)
 
@@ -157,9 +181,7 @@ struct ModuleDetailView: View {
 
             Divider().padding(.leading, 66)
 
-            Text(app.isCoreConnected
-                 ? "开启时自动备份原始配置并锁定缓存；还原备份即恢复原始设置、解锁并关闭液态玻璃。备份保存在本 App 内，卸载大玻璃前请先还原。"
-                 : "核心接通后，开启时会自动备份原始配置并锁定缓存，还原在本页完成。")
+            Text(backupDetail(app))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 14).padding(.vertical, 12)
@@ -186,34 +208,22 @@ struct ModuleDetailView: View {
         .glassCard()
     }
 
+    private func backupDetail(_ app: GlassApp) -> String {
+        if app.isReadOnlyCheck { return "只读检查不写入配置，因此没有备份。" }
+        if app.id == "xhs" { return "开启时自动备份原始配置（不锁定文件）；还原备份即恢复原始设置并关闭液态玻璃。卸载大玻璃前请先还原。" }
+        if app.id == "bilibili" { return "备份保存在哔哩哔哩容器内；还原备份即恢复原始设置并关闭液态玻璃。" }
+        return "开启时自动备份原始配置并锁定缓存防回写；还原备份即恢复原始设置、解锁并关闭液态玻璃。备份保存在本 App 内，卸载大玻璃前请先还原。"
+    }
+
     private func backupStatus(_ app: GlassApp, hasBackup: Bool) -> String {
-        guard app.isCoreConnected else {
-            return app.state == .readOnly ? "仅只读检查，暂无备份" : "核心接入中，暂无备份"
+        if app.isReadOnlyCheck { return "仅只读检查，暂无备份" }
+        if app.id == "bilibili" {
+            return app.state == .on ? "已备份（在哔哩哔哩容器内）" : "开启时自动备份"
         }
         if hasBackup {
             return app.state == .on ? "已备份 · 缓存已锁定" : "已备份原始配置"
         }
         return "暂无备份"
-    }
-
-    private func pendingCard(_ app: GlassApp) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(app.state == .readOnly ? "仅只读检查" : "核心接入中",
-                  systemImage: "hammer.fill")
-                .font(.headline).foregroundStyle(.orange)
-            Text(app.state == .readOnly
-                 ? "当前版本不写入 \(app.name) 的配置，开关保持禁用。"
-                 : "\(app.name) 的核心模块已在包内，正在逐个接通并真机验证。验证完成前开关禁用，不做演示假开关。微信已先行接通，可在微信详情页操作。")
-                .font(.subheadline).foregroundStyle(.secondary)
-            HStack {
-                Text("液态玻璃").font(.body.weight(.semibold))
-                Spacer()
-                Toggle("", isOn: .constant(false)).labelsHidden().disabled(true)
-            }
-            .padding(.top, 4)
-        }
-        .padding(14)
-        .glassCard()
     }
 
     private func outcomeCard(_ outcome: OperationOutcome) -> some View {

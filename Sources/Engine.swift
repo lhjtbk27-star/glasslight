@@ -24,8 +24,7 @@ struct SandboxPrereq: Equatable {
 ///
 /// 真实核心为 GPL-3.0 开源项目 GlassForSlabs 的 ObjC 模块
 /// （Sources/Core/ObjC，含 IoSBosed 分发框架），经桥接头暴露给 Swift。
-/// 当前仅微信（moduleID = "wechat"）接通真实核心；其余 App 核心代码已在包内，
-/// 但界面层尚未逐个验证，统一标注“核心接入中”并禁用开关，不做演示假开关。
+/// 全部 App 已接通真实核心；TikTok 上游仅只读检查，不开放开关。
 ///
 /// 开关语义与核心一致：开启时备份原始配置并锁定缓存防回写；
 /// 关闭时优先 restore 还原原始设置并解锁，restore 失败且模块支持时再 disable。
@@ -45,6 +44,10 @@ final class GlassStore: ObservableObject {
     @Published var logs: [String: String] = [:]
     /// 本机 Documents/Backups 下确有备份的 App（按真实落盘检测，不靠开关状态推测）。
     @Published var backupIDs: Set<String> = []
+    /// 小红书开启模式：1 = 直板优化版（推荐），0 = 全局版。与上游详情页默认值一致。
+    @Published var xhsMode: Int = UserDefaults.standard.object(forKey: "BGXHSMode") as? Int ?? 1 {
+        didSet { UserDefaults.standard.set(xhsMode, forKey: "BGXHSMode") }
+    }
 
     init() {
         // 开关回显缓存（与核心约定键一致）；真实状态以详情页检查结果为准。
@@ -92,14 +95,18 @@ final class GlassStore: ObservableObject {
     /// 在后台队列执行一次核心动作，回到主线程更新状态/结果/日志。
     private func run(_ app: GlassApp, action: CoreAction,
                      completion: ((Bool) -> Void)? = nil) {
-        guard app.isCoreConnected, !busyIDs.contains(app.id) else {
+        // TikTok 仅允许只读 inspect；其余动作必须已接核心。
+        guard (app.isCoreConnected || (app.isReadOnlyCheck && action == .inspect)),
+              !busyIDs.contains(app.id) else {
             completion?(false)
             return
         }
         busyIDs.insert(app.id)
         let moduleID = app.coreID
+        let bundleID = app.coreBundleID
+        let variant = app.id == "xhs" ? xhsMode : 0
         DispatchQueue.global(qos: .userInitiated).async {
-            let ctx = ISBContext(forModuleID: moduleID, bundleID: nil, variant: 0)
+            let ctx = ISBContext(forModuleID: moduleID, bundleID: bundleID, variant: variant)
             let result = ISBModuleRegistry.perform(action.isb, moduleID: moduleID, context: ctx)
             let outcome = OperationOutcome(ok: result.ok, message: result.message, date: Date())
             let logText = result.log
@@ -114,7 +121,7 @@ final class GlassStore: ObservableObject {
                 if let enabledInfo, result.ok {
                     self.setState(app.id, enabledInfo ? .on : .off)
                     UserDefaults.standard.set(enabledInfo, forKey: "ZBEnabled_\(moduleID)")
-                } else if !result.ok, action != .inspect {
+                } else if !result.ok, action != .inspect, app.isCoreConnected {
                     // 写操作失败：标警告态，提示用户进详情页看结果与日志。
                     self.setState(app.id, .warning)
                 }
