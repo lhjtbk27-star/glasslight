@@ -44,7 +44,7 @@ struct HomeView: View {
                 .padding(20)
                 .padding(.bottom, 24)
             }
-            .scrollEdgeEffectStyle(.soft, for: .top)
+            .scrollEdgeEffectStyle(.hard, for: .top)
         }
         .navigationTitle("大玻璃")
         .navigationBarTitleDisplayMode(.large)

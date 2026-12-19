@@ -44,7 +44,7 @@ struct SafetyView: View {
                 .padding(20)
                 .padding(.bottom, 24)
             }
-            .scrollEdgeEffectStyle(.soft, for: .top)
+            .scrollEdgeEffectStyle(.hard, for: .top)
         }
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.large)
