@@ -191,7 +191,7 @@ struct ModuleDetailView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         if logText.count > 600 {
                             Button(showFullLog ? "收起" : "展开全部") {
-                                withAnimation(.easeInOut(duration: 0.2)) { showFullLog.toggle() }
+                                showFullLog.toggle()
                             }
                             .font(.footnote.weight(.semibold))
                         }
@@ -215,7 +215,7 @@ struct ModuleDetailView: View {
                                               @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(.snappy(duration: 0.25)) { expanded.wrappedValue.toggle() }
+                expanded.wrappedValue.toggle()
             } label: {
                 HStack {
                     Text(title).font(.body)
@@ -226,6 +226,7 @@ struct ModuleDetailView: View {
                         .frame(width: 22, height: 22)
                         .background(Color.gray.opacity(0.25), in: Circle())
                         .rotationEffect(.degrees(expanded.wrappedValue ? 90 : 0))
+                        .animation(.easeInOut(duration: 0.15), value: expanded.wrappedValue)
                 }
                 .padding(.horizontal, 14).padding(.vertical, 12)
                 .contentShape(Rectangle())
@@ -235,7 +236,6 @@ struct ModuleDetailView: View {
                 content()
                     .padding(.horizontal, 14)
                     .padding(.bottom, 14)
-                    .transition(.opacity)
             }
         }
     }

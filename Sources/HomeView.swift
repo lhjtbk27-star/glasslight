@@ -34,18 +34,14 @@ struct HomeView: View {
                                     }) {
                                 store.toggle(app)
                             }
-                            if editing {
-                                card
-                            } else {
-                                NavigationLink(value: app.id) { card }
-                                    .buttonStyle(.plain)
-                            }
+                            NavigationLink(value: app.id) { card }
+                                .buttonStyle(.plain)
+                                .disabled(editing)
                         }
                     }
                 }
                 .padding(20)
                 .padding(.bottom, 24)
-                .animation(.spring(duration: 0.35), value: editing)
             }
         }
         .navigationDestination(for: String.self) { id in
@@ -104,7 +100,7 @@ struct HomeView: View {
                 Text(value)
                     .font(.system(size: 30, weight: .bold))
                     .contentTransition(.numericText())
-                    .animation(.spring, value: value)
+                    .animation(.easeOut(duration: 0.25), value: value)
             }
             Spacer()
             Image(systemName: icon)
@@ -184,7 +180,6 @@ struct HomeView: View {
             .disabled(selected.isEmpty)
         }
         .buttonStyle(.plain)
-        .animation(.easeInOut(duration: 0.2), value: selected.isEmpty)
     }
 
 }

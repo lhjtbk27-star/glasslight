@@ -139,6 +139,7 @@ struct SafetyView: View {
                     .frame(width: 22, height: 22)
                     .background(Color.gray.opacity(0.25), in: Circle())
                     .rotationEffect(.degrees(expanded == title ? 90 : 0))
+                    .animation(.easeInOut(duration: 0.15), value: expanded == title)
             }
             if expanded == title {
                 Text(detail)
@@ -146,16 +147,13 @@ struct SafetyView: View {
                     .foregroundStyle(.secondary)
                     .padding(.leading, 52)
                     .padding(.top, 8)
-                    .transition(.opacity)
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
         .contentShape(Rectangle())
         .onTapGesture {
-            withAnimation(.snappy(duration: 0.25)) {
-                expanded = expanded == title ? nil : title
-            }
+            expanded = expanded == title ? nil : title
         }
     }
 }
