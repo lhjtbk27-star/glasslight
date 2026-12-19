@@ -92,9 +92,29 @@ struct HomeView: View {
                     in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
+    /// 分区行：平时是标题+批量；编辑时同一行变成全选状态，
+    /// 不再额外弹出一根玻璃栏。全选是"选"的层级，
+    /// 一键点亮/关闭是"做"的层级，分开两行。
     private var sectionHeader: some View {
         HStack {
-            Text("应用").font(.system(size: 26, weight: .bold))
+            if editing {
+                Button {
+                    selected = selected.count == operable.count
+                        ? [] : Set(operable.map(\.id))
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: selected.count == operable.count
+                              ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(selected.count == operable.count ? Color.blue : Color.gray.opacity(0.5))
+                        Text(selected.isEmpty ? "全选" : "已选 \(selected.count)/\(operable.count)")
+                            .foregroundStyle(.primary)
+                    }
+                    .font(.body.weight(.semibold))
+                }
+                .buttonStyle(.plain)
+            } else {
+                Text("应用").font(.system(size: 26, weight: .bold))
+            }
             Spacer()
             Button(editing ? "完成" : "批量") {
                 editing.toggle()
@@ -106,42 +126,41 @@ struct HomeView: View {
             .foregroundStyle(.blue)
         }
         .padding(.top, 4)
+        .frame(height: 36)
     }
 
-    /// 批量栏只在编辑模式出现，收在分区标题下，不悬浮。
+    /// 动作行：两个实心按钮，先选后做，没选时置灰。
     private var batchBar: some View {
-        HStack(spacing: 0) {
-            batchItem(selected.isEmpty ? "全选" : "已选 \(selected.count)",
-                      icon: selected.isEmpty ? "checkmark.circle" : "checkmark.circle.fill") {
-                selected = selected.count == operable.count
-                    ? [] : Set(operable.map(\.id))
-            }
-            Divider().frame(height: 22)
-            batchItem("一键点亮", icon: "sparkles") {
+        HStack(spacing: 12) {
+            Button {
                 store.setAll(true, ids: selected)
+            } label: {
+                Label("一键点亮", systemImage: "sparkles")
+                    .font(.body.weight(.semibold))
+                    .frame(maxWidth: .infinity).frame(height: 48)
+                    .foregroundStyle(.white)
+                    .background(selected.isEmpty ? Color.gray.opacity(0.35)
+                                : Color(red: 0.13, green: 0.78, blue: 0.42),
+                                in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
-            Divider().frame(height: 22)
-            batchItem("一键关闭", icon: "moon.fill") {
+            .disabled(selected.isEmpty)
+            Button {
                 store.setAll(false, ids: selected)
+            } label: {
+                Label("一键关闭", systemImage: "moon.fill")
+                    .font(.body.weight(.semibold))
+                    .frame(maxWidth: .infinity).frame(height: 48)
+                    .foregroundStyle(selected.isEmpty ? Color.gray : Color.primary)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.gray.opacity(0.2)))
             }
-        }
-        .padding(.vertical, 6)
-        .glassEffect(.regular.interactive(), in: .capsule)
-    }
-
-    private func batchItem(_ title: String, icon: String,
-                           action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-                .fixedSize()
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-                .contentShape(Rectangle())
+            .disabled(selected.isEmpty)
         }
         .buttonStyle(.plain)
+        .animation(.easeInOut(duration: 0.2), value: selected.isEmpty)
     }
+
 }
 
 struct AppCard: View {
