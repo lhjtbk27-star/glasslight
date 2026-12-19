@@ -23,16 +23,12 @@ struct SafetyView: View {
                             title: "系统版本", detail: "当前系统在已验证范围内。升级系统前请先确认新版本仍可用，漏洞被修补后本工具可能整体失效。", value: "已适配")
                     }
 
-                    section("备份") {
-                        backupList
-                    }
-
                     section("须知") {
                         row(icon: "hand.raised.fill", color: .pink,
                             title: "操作前完全退出目标 App", detail: "目标 App 还在后台时改配置，旧配置会被写回，开关看起来就像没生效。操作前请从后台划掉目标 App。", value: nil)
                         divider
                         row(icon: "trash.fill", color: .gray,
-                            title: "卸载前先全部关掉还原", detail: "直接卸载大玻璃不会自动还原已点亮的 App。卸载前请先一键关闭全部，确认还原后再卸载。", value: nil)
+                            title: "卸载前先全部关掉还原", detail: "直接卸载大玻璃不会自动还原已点亮的 App，备份也随之删除。每个 App 的备份在它自己的详情页里，卸载前请逐个还原或一键关闭全部，确认还原后再卸载。", value: nil)
                     }
 
                     section("关于") {
@@ -65,39 +61,6 @@ struct SafetyView: View {
         case .ok: return .green
         case .bad: return .red
         }
-    }
-
-    /// 备份是开关动作的一部分：开启时备份并锁定，关闭开关即还原解锁。
-    /// 这里只如实展示本机确有备份的 App，还原走各 App 详情页的开关。
-    private var backupList: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            let backed = store.apps.filter { store.backupIDs.contains($0.id) }
-            if backed.isEmpty {
-                Text("暂无备份。开启某个 App 的液态玻璃时，会自动备份它的原始配置并锁定缓存；关闭开关即还原原始设置并解锁。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-            } else {
-                ForEach(backed) { app in
-                    HStack(spacing: 14) {
-                        AppIconView(app: app, size: 38)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(app.name).font(.body)
-                            Text(app.state == .on ? "已备份 · 缓存已锁定" : "已备份原始配置")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Text("关开关还原")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    if app.id != backed.last?.id { divider }
-                }
-            }
-        }
-        .onAppear { store.refreshBackups() }
     }
 
     private func section<Content: View>(_ title: String,

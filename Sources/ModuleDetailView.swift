@@ -27,6 +27,7 @@ struct ModuleDetailView: View {
                         } else {
                             pendingCard(app)
                         }
+                        backupCard(app)
                         if let outcome { outcomeCard(outcome) }
                         infoCard(app)
                     }
@@ -41,6 +42,7 @@ struct ModuleDetailView: View {
             if busy { ToolbarItem(placement: .topBarTrailing) { ProgressView() } }
         }
         .onAppear {
+            store.refreshBackups()
             // 进入详情页即只读检查一次，状态以核心返回为准。
             if let app, app.isCoreConnected, !busy {
                 store.inspect(app)
@@ -127,14 +129,70 @@ struct ModuleDetailView: View {
             .buttonStyle(.plain)
             .disabled(busy)
 
-            Divider().padding(.leading, 14)
+        }
+        .glassCard()
+    }
 
-            Text("关闭时优先恢复原始设置。开启后会锁定当前账号的缓存，还原时解锁。备份保存在本 App 内，卸载大玻璃前请先关掉开关还原。")
+    /// 备份归属单个 App：状态与还原都在本详情页，不堆到设置页。
+    /// 还原动作等同关开关，走核心 restore 还原原始设置并解锁。
+    private func backupCard(_ app: GlassApp) -> some View {
+        let hasBackup = store.backupIDs.contains(app.id)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 14) {
+                Image(systemName: "externaldrive.fill")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 38, height: 38)
+                    .background(Color.orange.gradient,
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("备份").font(.body.weight(.semibold))
+                    Text(backupStatus(app, hasBackup: hasBackup))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12)
+
+            Divider().padding(.leading, 66)
+
+            Text(app.isCoreConnected
+                 ? "开启时自动备份原始配置并锁定缓存；还原备份即恢复原始设置、解锁并关闭液态玻璃。备份保存在本 App 内，卸载大玻璃前请先还原。"
+                 : "核心接通后，开启时会自动备份原始配置并锁定缓存，还原在本页完成。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 14).padding(.vertical, 12)
+
+            if app.isCoreConnected, hasBackup, app.state == .on || app.state == .warning {
+                Divider().padding(.leading, 66)
+                Button {
+                    store.setToggle(app, on: false)
+                } label: {
+                    HStack {
+                        Label("还原备份", systemImage: "arrow.uturn.backward")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.purple)
+                        Spacer()
+                        if busy { ProgressView() }
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 12)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(busy)
+            }
         }
         .glassCard()
+    }
+
+    private func backupStatus(_ app: GlassApp, hasBackup: Bool) -> String {
+        guard app.isCoreConnected else {
+            return app.state == .readOnly ? "仅只读检查，暂无备份" : "核心接入中，暂无备份"
+        }
+        if hasBackup {
+            return app.state == .on ? "已备份 · 缓存已锁定" : "已备份原始配置"
+        }
+        return "暂无备份"
     }
 
     private func pendingCard(_ app: GlassApp) -> some View {

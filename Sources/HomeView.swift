@@ -26,6 +26,7 @@ struct HomeView: View {
                         ForEach(store.apps) { app in
                             let card = AppCard(app: app,
                                     busy: store.busyIDs.contains(app.id),
+                                    hasBackup: store.backupIDs.contains(app.id),
                                     editing: editing,
                                     selected: selected.contains(app.id),
                                     onSelect: {
@@ -187,6 +188,7 @@ struct HomeView: View {
 struct AppCard: View {
     let app: GlassApp
     let busy: Bool
+    let hasBackup: Bool
     let editing: Bool
     let selected: Bool
     let onSelect: () -> Void
@@ -251,6 +253,11 @@ struct AppCard: View {
                     .frame(width: 7, height: 7)
                 Text(app.state.rawValue)
                     .font(.caption).foregroundStyle(.secondary)
+                if hasBackup {
+                    Image(systemName: "externaldrive.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                }
             }
         }
     }
