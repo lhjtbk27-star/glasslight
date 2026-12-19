@@ -58,7 +58,7 @@ struct HomeView: View {
                     set: { store.setAll($0, ids: []) }))
                     .labelsHidden()
                     .tint(.orange)
-                    .scaleEffect(1.25)
+                    .scaleEffect(1.25, anchor: .trailing)
             }
             Label(store.channelHealthy ? "大玻璃 · 通道正常" : "大玻璃 · 通道异常",
                   systemImage: store.channelHealthy ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
