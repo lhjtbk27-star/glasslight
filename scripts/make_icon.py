@@ -29,3 +29,84 @@ pts = [(cx, cy - 170), (cx + 42, cy - 42), (cx + 170, cy), (cx + 42, cy + 42),
 d.polygon(pts, fill=(255, 255, 255, 245))
 img.save("Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png")
 print("icon ok")
+
+# ---- Fetch official, clean app icons from the App Store at build time ----
+# Source: Apple iTunes Lookup/Search API artwork (512px), which is the
+# developer-submitted store icon without any promotional badges.
+import json
+import os
+import urllib.parse
+import urllib.request
+
+APPS = {
+    # id: (bundle_id, search_term, country)
+    "wechat": ("com.tencent.xin", "微信", "CN"),
+    "wecom": ("com.tencent.ww", "企业微信", "CN"),
+    "qq": ("com.tencent.mqq", "QQ", "CN"),
+    "xhs": ("com.xingin.discover", "小红书", "CN"),
+    "bilibili": ("tv.danmaku.bilianime", "哔哩哔哩", "CN"),
+    "dianping": ("com.dianping.dpscope", "大众点评", "CN"),
+    "taobao": ("com.taobao.taobao4iphone", "淘宝", "CN"),
+    "jd": ("com.360buy.jdmobile", "京东", "CN"),
+    "weibo": ("com.sina.weibo", "微博", "CN"),
+    "x": ("com.atebits.Tweetie2", "X", "US"),
+    "tiktok": ("com.zhiliaoapp.musically", "TikTok", "US"),
+    "qqmusic": ("com.tencent.QQMusic", "QQ音乐", "CN"),
+    "netease": ("com.netease.cloudmusic", "网易云音乐", "CN"),
+    "kugou": ("com.kugou.kugou1002", "酷狗音乐", "CN"),
+    "tencentvideo": ("com.tencent.live4iphone", "腾讯视频", "CN"),
+    "meituan": ("com.meituan.imeituan", "美团", "CN"),
+    "dingtalk": ("com.laiwang.DingTalk", "钉钉", "CN"),
+    "feishu": ("com.bytedance.ee.lark", "飞书", "CN"),
+    "wps": ("com.kingsoft.www.office", "WPS", "CN"),
+    "fliggy": ("com.taobao.trip", "飞猪旅行", "CN"),
+}
+
+def _get_json(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "GlasslightBuild/1.0"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+def _artwork(bundle_id, term, country):
+    # 1) Exact bundle-id lookup in home storefront, then US.
+    for c in dict.fromkeys([country, "US", "CN"]):
+        try:
+            data = _get_json("https://itunes.apple.com/lookup?" + urllib.parse.urlencode(
+                {"bundleId": bundle_id, "country": c}))
+            for res in data.get("results", []):
+                if res.get("bundleId") == bundle_id and res.get("artworkUrl512"):
+                    return res["artworkUrl512"], res.get("trackName", "")
+        except Exception as e:
+            print(f"lookup {bundle_id} {c} failed: {e}")
+    # 2) Name search fallback, exact bundle match preferred.
+    try:
+        data = _get_json("https://itunes.apple.com/search?" + urllib.parse.urlencode(
+            {"term": term, "country": country, "entity": "software", "limit": 10}))
+        results = data.get("results", [])
+        for res in results:
+            if res.get("bundleId") == bundle_id and res.get("artworkUrl512"):
+                return res["artworkUrl512"], res.get("trackName", "")
+        for res in results:
+            if term in res.get("trackName", "") and res.get("artworkUrl512"):
+                return res["artworkUrl512"], res.get("trackName", "")
+    except Exception as e:
+        print(f"search {term} failed: {e}")
+    return None, ""
+
+os.makedirs("Resources/AppIcons", exist_ok=True)
+for app_id, (bundle_id, term, country) in APPS.items():
+    url, track = _artwork(bundle_id, term, country)
+    if not url:
+        print(f"ICON MISSING {app_id} ({bundle_id})")
+        continue
+    # Ask Apple CDN for a crisp 256px PNG rendition.
+    url = url.replace("512x512bb", "256x256bb").replace("512x512", "256x256")
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "GlasslightBuild/1.0"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            blob = r.read()
+        with open(f"Resources/AppIcons/{app_id}.png", "wb") as f:
+            f.write(blob)
+        print(f"ICON OK {app_id} <- {track} ({len(blob)} bytes)")
+    except Exception as e:
+        print(f"ICON DOWNLOAD FAILED {app_id}: {e}")

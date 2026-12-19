@@ -79,10 +79,7 @@ struct AppCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Image(systemName: app.symbol)
-                .font(.title3.weight(.bold))
-                .frame(width: 40, height: 40)
-                .background(app.tint.gradient, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            AppIconView(app: app, size: 44)
                 .padding(.bottom, 10)
             Text(app.name).font(.headline)
             Text(app.subtitle).font(.caption).opacity(0.8)

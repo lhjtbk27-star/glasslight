@@ -37,3 +37,30 @@ struct CardStyle: ViewModifier {
 extension View {
     func glassCard() -> some View { modifier(CardStyle()) }
 }
+
+/// App 原版图标（构建时从 App Store 官方源抓取的干净版），缺失时回退到符号。
+struct AppIconView: View {
+    let app: GlassApp
+    var size: CGFloat = 40
+
+    var body: some View {
+        Group {
+            if let ui = UIImage(named: app.id) {
+                Image(uiImage: ui)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Image(systemName: app.symbol)
+                    .font(.title3.weight(.bold))
+                    .frame(width: size, height: size)
+                    .background(app.tint.gradient,
+                                in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
+                .strokeBorder(.white.opacity(0.25), lineWidth: 0.5))
+    }
+}

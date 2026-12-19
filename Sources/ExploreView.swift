@@ -13,10 +13,7 @@ struct ExploreView: View {
                         .font(.subheadline).opacity(0.85)
                     ForEach(GlassApp.candidates) { app in
                         HStack(spacing: 12) {
-                            Image(systemName: app.symbol)
-                                .frame(width: 38, height: 38)
-                                .background(app.tint.gradient,
-                                            in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            AppIconView(app: app, size: 40)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(app.name).font(.headline)
                                 Text(app.subtitle).font(.caption).opacity(0.8)
