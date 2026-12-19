@@ -22,7 +22,7 @@ struct GlasslightApp: App {
                     AboutView()
                 }
             }
-            .tabBarMinimizeBehavior(.onScrollDown)
+            .tabBarMinimizeBehavior(.never)
             .environmentObject(store)
         }
     }
