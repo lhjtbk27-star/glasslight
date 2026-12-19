@@ -10,7 +10,7 @@ struct SafetyView: View {
             AuroraBackground()
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    Text("安全").font(.system(size: 34, weight: .heavy))
+                    Text("设置").font(.system(size: 34, weight: .heavy))
 
                     section("状态") {
                         row(icon: "antenna.radiowaves.left.and.right", color: .green,
@@ -37,6 +37,18 @@ struct SafetyView: View {
                         row(icon: "trash.fill", color: .gray,
                             title: "卸载前先全部关掉还原", value: nil)
                     }
+
+                    section("关于") {
+                        row(icon: "sparkles", color: .cyan,
+                            title: "大玻璃 BigGlass", value: "v1.0")
+                        divider
+                        row(icon: "heart.fill", color: .red,
+                            title: "开源致谢", value: "GPL-3.0")
+                    }
+
+                    Text("核心模块基于开源项目 GlassForSlabs、LiquidGlassHelper 与 hotd0g（GPL-3.0），界面与品牌为本项目原创。免费开源，禁止倒卖与付费代装。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
 
                     Text("目标 App 还在后台时改配置，旧配置会被写回，开关看起来就像没生效。本工具依赖系统漏洞改写其他 App 的本地配置，系统升级后可能失效；修改可能触发目标 App 风控，重要账号请谨慎。")
                         .font(.footnote)
