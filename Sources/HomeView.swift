@@ -11,7 +11,6 @@ struct HomeView: View {
                            GridItem(.flexible(), spacing: 12)]
 
     private var operable: [GlassApp] { store.apps.filter { $0.state != .readOnly } }
-    private var allOn: Bool { !operable.isEmpty && operable.allSatisfy { $0.state == .on } }
 
     var body: some View {
         ZStack {
@@ -46,20 +45,11 @@ struct HomeView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .center) {
-                Text("BIGGLASS")
-                    .font(.system(size: 36, weight: .heavy))
-                    .foregroundStyle(
-                        LinearGradient(colors: [.cyan, .blue, .purple],
-                                       startPoint: .leading, endPoint: .trailing))
-                Spacer()
-                Toggle("", isOn: Binding(
-                    get: { allOn },
-                    set: { store.setAll($0, ids: []) }))
-                    .labelsHidden()
-                    .tint(.orange)
-                    .scaleEffect(1.25, anchor: .trailing)
-            }
+            Text("BIGGLASS")
+                .font(.system(size: 36, weight: .heavy))
+                .foregroundStyle(
+                    LinearGradient(colors: [.cyan, .blue, .purple],
+                                   startPoint: .leading, endPoint: .trailing))
             Label(store.channelHealthy ? "大玻璃 · 通道正常" : "大玻璃 · 通道异常",
                   systemImage: store.channelHealthy ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                 .font(.subheadline.weight(.semibold))
