@@ -1,1 +1,37 @@
-# glasslight
+# 直板璃光 Glasslight
+
+给直板 iPhone 的液态玻璃开关。设计目标只有一个：比现有同类工具明显好看，
+工具本身完整适配 Liquid Glass。
+
+## 设计原则
+
+- 背景先行：极光渐变垫底并延伸到导航栏之下，玻璃才有东西可折射。
+- 玻璃只用在导航与控件层（标签栏、悬浮批量按钮、状态胶囊），
+  内容卡片用柔和的半透明实色，不堆毛玻璃。
+- 首页只讲一件事：已点亮数量 + App 卡片网格 + 一键点亮。
+- 自查、日志、备份收进「安全」页，只给红黄绿状态，不让用户读说明书。
+- 深浅色、动态字体、降低透明度均跟随系统。
+
+## 结构
+
+- `Sources/GlasslightApp.swift` — 入口，TabView（系统自动玻璃标签栏）
+- `Sources/Models.swift` — App 模块模型与候选名单
+- `Sources/Engine.swift` — 引擎协议（检查/开启/还原），当前为演示实现，
+  后续桥接开源核心模块（GPL-3.0，保留署名）
+- `Sources/HomeView.swift` — 璃光首页
+- `Sources/ExploreView.swift` — 探索：待验证候选 App
+- `Sources/SafetyView.swift` — 安全：通道状态、备份与还原
+- `Sources/AboutView.swift` — 关于与开源致谢
+- `Sources/Theme.swift` — 极光背景与卡片样式
+
+## 构建
+
+需要 macOS + Xcode 26/27（iOS 26+ SDK），部署目标 iOS 26.0。
+本机为 Linux，无 Xcode；构建走 GitHub Actions macOS runner 产出未签名 IPA，
+再由用户用企业签安装到 iPhone 17 实测。
+
+## 候选 App（待真机验证底栏是否为实色）
+
+优先：QQ 音乐、网易云音乐、酷狗音乐、腾讯视频、美团
+第二档：钉钉、飞书、WPS、飞猪、爱奇艺、优酷、小宇宙、美图秀秀
+已排除：高德地图、携程、支付宝（官方已适配）；抖音、拼多多、夸克、知乎（暂无现成界面可开）

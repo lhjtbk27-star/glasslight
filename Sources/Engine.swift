@@ -1,0 +1,48 @@
+import Foundation
+
+/// 引擎协议：界面只依赖这三个动作。
+/// 真实实现桥接开源核心模块（GPL-3.0，保留署名），
+/// 负责定位目标 App 本地配置、备份、写入与还原。
+protocol GlassEngine {
+    func check(_ app: GlassApp) async throws -> GlassState
+    func setEnabled(_ enabled: Bool, for app: GlassApp) async throws
+    func channelHealthy() async -> Bool
+}
+
+/// 演示实现：只翻转本地状态，用于界面联调与真机看效果。
+/// 接入核心模块时替换为真实引擎，界面代码不动。
+final class DemoEngine: GlassEngine {
+    func check(_ app: GlassApp) async throws -> GlassState { app.state }
+    func setEnabled(_ enabled: Bool, for app: GlassApp) async throws {
+        try await Task.sleep(for: .milliseconds(350))
+    }
+    func channelHealthy() async -> Bool { true }
+}
+
+@MainActor
+final class GlassStore: ObservableObject {
+    @Published var apps: [GlassApp] = GlassApp.supported
+    @Published var channelHealthy = true
+    @Published var busyIDs: Set<String> = []
+
+    private let engine: GlassEngine = DemoEngine()
+
+    var litCount: Int { apps.filter { $0.state == .on }.count }
+
+    func toggle(_ app: GlassApp) {
+        guard app.state != .readOnly, !busyIDs.contains(app.id) else { return }
+        let target = app.state != .on
+        busyIDs.insert(app.id)
+        Task {
+            try? await engine.setEnabled(target, for: app)
+            if let i = apps.firstIndex(where: { $0.id == app.id }) {
+                apps[i].state = target ? .on : .off
+            }
+            busyIDs.remove(app.id)
+        }
+    }
+
+    func lightAll() {
+        for app in apps where app.state == .off { toggle(app) }
+    }
+}
