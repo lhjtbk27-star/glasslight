@@ -14,6 +14,7 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     header
                     hero
+                    batchBar
                     LazyVGrid(columns: columns, spacing: 12) {
                         ForEach(store.apps) { app in
                             AppCard(app: app,
@@ -33,7 +34,6 @@ struct HomeView: View {
             }
         }
         .foregroundStyle(.white)
-        .safeAreaInset(edge: .bottom) { batchBar }
     }
 
     private var header: some View {
@@ -63,37 +63,40 @@ struct HomeView: View {
         }
     }
 
+    /// 批量操作收进顶部一条玻璃栏：全选 / 点亮 / 关闭，
+    /// 不再悬浮在底部和标签栏打架。
     private var batchBar: some View {
-        HStack(spacing: 10) {
-            Button {
+        HStack(spacing: 0) {
+            batchItem(selected.isEmpty ? "全选" : "已选 \(selected.count)",
+                      icon: selected.isEmpty ? "checkmark.circle" : "checkmark.circle.fill") {
                 selected = selected.count == store.apps.count
                     ? [] : Set(store.apps.map(\.id))
-            } label: {
-                Label(selected.isEmpty ? "全选" : "已选 \(selected.count)",
-                      systemImage: selected.isEmpty ? "checkmark.circle" : "checkmark.circle.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 14).padding(.vertical, 11)
             }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .capsule)
-
-            Button { store.setAll(true, ids: selected) } label: {
-                Label("一键点亮", systemImage: "sparkles")
-                    .font(.headline)
-                    .padding(.horizontal, 18).padding(.vertical, 11)
+            Divider().frame(height: 22).overlay(Color.white.opacity(0.35))
+            batchItem("一键点亮", icon: "sparkles") {
+                store.setAll(true, ids: selected)
             }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.tint(.cyan).interactive(), in: .capsule)
-
-            Button { store.setAll(false, ids: selected) } label: {
-                Label("一键关闭", systemImage: "moon.fill")
-                    .font(.headline)
-                    .padding(.horizontal, 18).padding(.vertical, 11)
+            Divider().frame(height: 22).overlay(Color.white.opacity(0.35))
+            batchItem("一键关闭", icon: "moon.fill") {
+                store.setAll(false, ids: selected)
             }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .capsule)
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
+        .padding(.vertical, 6)
+        .glassEffect(.regular.interactive(), in: .capsule)
+    }
+
+    private func batchItem(_ title: String, icon: String,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .fixedSize()
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
