@@ -16,13 +16,15 @@ struct ExploreView: View {
                             AppIconView(app: app, size: 40)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(app.name).font(.headline)
-                                Text(app.subtitle).font(.caption).opacity(0.8)
+                                Text(app.subtitle.replacingOccurrences(of: " · 待验证", with: "")).font(.caption).opacity(0.8)
                             }
                             Spacer()
-                            Text("待验证")
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 10).padding(.vertical, 5)
-                                .glassEffect(.regular, in: .capsule)
+                            HStack(spacing: 5) {
+                                Circle().fill(Color.orange).frame(width: 7, height: 7)
+                                Text("待验证")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                         .padding(14)
                         .glassCard()
