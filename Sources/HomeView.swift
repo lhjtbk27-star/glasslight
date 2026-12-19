@@ -45,25 +45,25 @@ struct HomeView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .center) {
                 Text("BIGGLASS")
                     .font(.system(size: 36, weight: .heavy))
                     .foregroundStyle(
                         LinearGradient(colors: [.cyan, .blue, .purple],
                                        startPoint: .leading, endPoint: .trailing))
-                Label(store.channelHealthy ? "大玻璃 · 通道正常" : "大玻璃 · 通道异常",
-                      systemImage: store.channelHealthy ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.cyan)
+                Spacer()
+                Toggle("", isOn: Binding(
+                    get: { allOn },
+                    set: { store.setAll($0, ids: []) }))
+                    .labelsHidden()
+                    .tint(.orange)
+                    .scaleEffect(1.25)
             }
-            Spacer()
-            Toggle("", isOn: Binding(
-                get: { allOn },
-                set: { store.setAll($0, ids: []) }))
-                .labelsHidden()
-                .tint(.orange)
-                .scaleEffect(1.25)
+            Label(store.channelHealthy ? "大玻璃 · 通道正常" : "大玻璃 · 通道异常",
+                  systemImage: store.channelHealthy ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.cyan)
         }
     }
 
