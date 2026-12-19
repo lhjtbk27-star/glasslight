@@ -37,3 +37,5 @@ struct ExploreView: View {
         
     }
 }
+
+// 探索页状态点样式
