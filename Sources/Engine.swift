@@ -9,8 +9,16 @@ struct OperationOutcome: Identifiable, Equatable {
     let date: Date
 }
 
-/// 通道状态：未检查 / 正常 / 异常。只由真实核心检查结果驱动，不预设“正常”。
-enum ChannelState { case unknown, ok, bad }
+/// 沙盒连接状态：未检测 / 检测中 / 已连接 / 未连接。
+/// 只由核心 probeSandboxStatus 探测（或成功的操作）驱动，不预设“已连接”。
+enum SandboxState { case unknown, probing, connected, disconnected }
+
+/// hotd0g 前置实测（核心 hotd0gPrereqStatus）：VoiceShortcuts 服务与 iCloud 云盘载体。
+struct SandboxPrereq: Equatable {
+    var xpcOK: Bool?
+    var carrierOK: Bool?
+    var error: String = ""
+}
 
 /// 大玻璃状态层。
 ///
@@ -24,7 +32,14 @@ enum ChannelState { case unknown, ok, bad }
 @MainActor
 final class GlassStore: ObservableObject {
     @Published var apps: [GlassApp] = GlassApp.supported
-    @Published var channelState: ChannelState = .unknown
+    @Published var sandboxState: SandboxState = .unknown
+    @Published var sandboxPrereq = SandboxPrereq()
+    /// 最近一次成功授权通道（hotd0g-photos / hotd0g-fid / worse_query / none）。
+    @Published var sandboxLastRoute: String = "none"
+    @Published var sandboxProbeDetail: String = ""
+    /// 利用链选择：false = hotd0g 优先（worse_query 回退），true = 仅 worse_query。
+    @Published var preferWorseQuery: Bool =
+        UserDefaults.standard.bool(forKey: "ZBPreferWorseQuery")
     @Published var busyIDs: Set<String> = []
     @Published var outcomes: [String: OperationOutcome] = [:]
     @Published var logs: [String: String] = [:]
@@ -92,8 +107,9 @@ final class GlassStore: ObservableObject {
             DispatchQueue.main.async {
                 self.outcomes[app.id] = outcome
                 self.logs[app.id] = logText
-                if action == .inspect {
-                    self.channelState = result.ok ? .ok : .bad
+                if result.ok {
+                    // 操作成功即证明沙盒可达；失败原因多样（配置缺失等），不据此判未连接。
+                    self.sandboxState = .connected
                 }
                 if let enabledInfo, result.ok {
                     self.setState(app.id, enabledInfo ? .on : .off)
@@ -178,6 +194,46 @@ final class GlassStore: ObservableObject {
         guard index < queue.count else { return }
         setToggle(queue[index], on: on) { [weak self] _ in
             self?.runBatch(queue, index: index + 1, on: on)
+        }
+    }
+
+    // MARK: - 沙盒（利用链 / 连接探测 / 前置自查）
+
+    /// 切换利用链：写核心约定键、清授权缓存、状态重置为未检测，待重新检测。
+    func setExploitChain(preferWorseQuery prefer: Bool) {
+        guard prefer != preferWorseQuery else { return }
+        preferWorseQuery = prefer
+        UserDefaults.standard.set(prefer, forKey: "ZBPreferWorseQuery")
+        sandboxState = .unknown
+        sandboxPrereq = SandboxPrereq()
+        sandboxProbeDetail = ""
+        DispatchQueue.global(qos: .utility).async {
+            ZBBackend.shared().resetGrantCache()
+        }
+    }
+
+    /// 后台探测沙盒连接与 hotd0g 前置条件（可能阻塞数秒，不阻塞 UI）。
+    func probeSandbox() {
+        guard sandboxState != .probing else { return }
+        sandboxState = .probing
+        DispatchQueue.global(qos: .userInitiated).async {
+            let backend = ZBBackend.shared()
+            let prereq = backend.hotd0gPrereqStatus() as NSDictionary
+            let probe = backend.probeSandboxStatus() as NSDictionary
+            let route = backend.lastRoute()
+            let ok = (probe["ok"] as? NSNumber)?.boolValue ?? false
+            let detail = probe["detail"] as? String ?? ""
+            let probeRoute = probe["route"] as? String ?? ""
+            DispatchQueue.main.async {
+                self.sandboxPrereq = SandboxPrereq(
+                    xpcOK: (prereq["xpc"] as? NSNumber)?.boolValue,
+                    carrierOK: (prereq["carrier"] as? NSNumber)?.boolValue,
+                    error: prereq["error"] as? String ?? "")
+                self.sandboxState = ok ? .connected : .disconnected
+                self.sandboxLastRoute = route
+                self.sandboxProbeDetail = detail.isEmpty ? "" :
+                    (probeRoute.isEmpty ? detail : "[\(probeRoute)] \(detail)")
+            }
         }
     }
 

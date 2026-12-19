@@ -65,18 +65,19 @@ struct HomeView: View {
     }
 
     private var channelText: String {
-        switch store.channelState {
-        case .unknown: return "大玻璃 · 微信已接核心"
-        case .ok: return "大玻璃 · 通道正常"
-        case .bad: return "大玻璃 · 通道异常"
+        switch store.sandboxState {
+        case .unknown: return "大玻璃 · 沙盒未检测"
+        case .probing: return "大玻璃 · 沙盒检测中"
+        case .connected: return "大玻璃 · 沙盒已连接"
+        case .disconnected: return "大玻璃 · 沙盒未连接"
         }
     }
 
     private var channelIcon: String {
-        switch store.channelState {
-        case .unknown: return "sparkles"
-        case .ok: return "checkmark.circle.fill"
-        case .bad: return "exclamationmark.circle.fill"
+        switch store.sandboxState {
+        case .unknown, .probing: return "sparkles"
+        case .connected: return "checkmark.circle.fill"
+        case .disconnected: return "exclamationmark.circle.fill"
         }
     }
 
