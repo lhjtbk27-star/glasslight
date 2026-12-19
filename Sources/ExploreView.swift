@@ -4,11 +4,11 @@ import SwiftUI
 /// 验证标准：包里已有玻璃界面、开关在本地配置、可备份还原。
 struct ExploreView: View {
     var body: some View {
+        NavigationStack {
         ZStack {
             AuroraBackground()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("探索").font(.system(size: 28, weight: .heavy))
                     Text("这些 App 已适配折叠屏，包里大概率埋了玻璃界面，正在逐个验证能不能在直板机上点亮。")
                         .font(.subheadline).opacity(0.85)
                     ForEach(GlassApp.candidates) { app in
@@ -33,8 +33,12 @@ struct ExploreView: View {
                 .padding(20)
                 .padding(.bottom, 24)
             }
+            .scrollEdgeEffectStyle(.soft, for: .top)
         }
-        
+        .navigationTitle("探索")
+        .navigationBarTitleDisplayMode(.large)
+        }
+
     }
 }
 

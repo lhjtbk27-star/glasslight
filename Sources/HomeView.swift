@@ -44,7 +44,10 @@ struct HomeView: View {
                 .padding(20)
                 .padding(.bottom, 24)
             }
+            .scrollEdgeEffectStyle(.soft, for: .top)
         }
+        .navigationTitle("大玻璃")
+        .navigationBarTitleDisplayMode(.large)
         .navigationDestination(for: String.self) { id in
             ModuleDetailView(appID: id)
         }
@@ -66,10 +69,10 @@ struct HomeView: View {
 
     private var channelText: String {
         switch store.sandboxState {
-        case .unknown: return "大玻璃 · 沙盒未检测"
-        case .probing: return "大玻璃 · 沙盒检测中"
-        case .connected: return "大玻璃 · 沙盒已连接"
-        case .disconnected: return "大玻璃 · 沙盒未连接"
+        case .unknown: return "沙盒未检测"
+        case .probing: return "沙盒检测中"
+        case .connected: return "沙盒已连接"
+        case .disconnected: return "沙盒未连接"
         }
     }
 

@@ -8,12 +8,11 @@ struct SafetyView: View {
     @State private var expanded: String?
 
     var body: some View {
+        NavigationStack {
         ZStack {
             AuroraBackground()
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    Text("设置").font(.system(size: 34, weight: .heavy))
-
                     section("沙盒") {
                         exploitChainRow
                         divider
@@ -45,6 +44,10 @@ struct SafetyView: View {
                 .padding(20)
                 .padding(.bottom, 24)
             }
+            .scrollEdgeEffectStyle(.soft, for: .top)
+        }
+        .navigationTitle("设置")
+        .navigationBarTitleDisplayMode(.large)
         }
         .onAppear {
             if store.sandboxState == .unknown { store.probeSandbox() }

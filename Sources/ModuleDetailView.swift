@@ -35,6 +35,7 @@ struct ModuleDetailView: View {
                     .padding(.bottom, 24)
                 }
             }
+            .scrollEdgeEffectStyle(.soft, for: .top)
         }
         .navigationTitle(app?.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
