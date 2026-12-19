@@ -3,11 +3,16 @@ import SwiftUI
 /// 浅色底（参考 Loon 的清爽仪表盘风）：近白带一点蓝灰，
 /// 让白色卡片和底部玻璃标签栏都立得住。
 struct AuroraBackground: View {
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
         LinearGradient(
-            colors: [Color(red: 0.96, green: 0.97, blue: 0.99),
-                     Color(red: 0.93, green: 0.95, blue: 0.98),
-                     Color(red: 0.90, green: 0.93, blue: 0.97)],
+            colors: scheme == .dark
+                ? [Color(red: 0.05, green: 0.06, blue: 0.10),
+                   Color(red: 0.04, green: 0.05, blue: 0.08),
+                   Color(red: 0.03, green: 0.04, blue: 0.07)]
+                : [Color(red: 0.96, green: 0.97, blue: 0.99),
+                   Color(red: 0.93, green: 0.95, blue: 0.98),
+                   Color(red: 0.90, green: 0.93, blue: 0.97)],
             startPoint: .top, endPoint: .bottom)
         .ignoresSafeArea()
     }
@@ -15,10 +20,12 @@ struct AuroraBackground: View {
 
 /// 内容卡片：纯白、大圆角、轻阴影（Loon 式模块卡）。
 struct CardStyle: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
     func body(content: Content) -> some View {
         content
-            .background(.white, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .shadow(color: .black.opacity(0.05), radius: 12, y: 4)
+            .background(Color(uiColor: .secondarySystemGroupedBackground),
+                        in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .shadow(color: .black.opacity(scheme == .dark ? 0 : 0.05), radius: 12, y: 4)
     }
 }
 

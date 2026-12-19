@@ -151,7 +151,7 @@ struct HomeView: View {
                     .font(.body.weight(.semibold))
                     .frame(maxWidth: .infinity).frame(height: 48)
                     .foregroundStyle(selected.isEmpty ? Color.gray : Color.primary)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .strokeBorder(Color.gray.opacity(0.2)))
             }
