@@ -9,7 +9,7 @@ struct GlasslightApp: App {
             // 系统 TabView 在 iOS 26+ 自动呈现悬浮液态玻璃标签栏，
             // 滚动时自动收缩，不需要自己画。
             TabView {
-                Tab("璃光", systemImage: "sparkles") {
+                Tab("大玻璃", systemImage: "sparkles") {
                     HomeView()
                 }
                 Tab("探索", systemImage: "safari.fill") {
@@ -37,8 +37,8 @@ struct AboutView: View {
                     .font(.system(size: 44, weight: .bold))
                     .frame(width: 92, height: 92)
                     .glassEffect(.regular.tint(.cyan), in: .rect(cornerRadius: 26))
-                Text("直板璃光").font(.title.bold())
-                Text("Glasslight · 给直板 iPhone 的液态玻璃开关")
+                Text("大玻璃").font(.title.bold())
+                Text("BigGlass · 给直板 iPhone 的液态玻璃开关")
                     .font(.subheadline).opacity(0.85)
                 Text("核心模块基于开源项目 GlassForSlabs、LiquidGlassHelper 与 hotd0g（GPL-3.0），界面与品牌为本项目原创。免费开源，禁止倒卖与付费代装。")
                     .font(.footnote).opacity(0.75)

@@ -1,4 +1,4 @@
-# 直板璃光 Glasslight
+# 大玻璃 BigGlass
 
 给直板 iPhone 的液态玻璃开关。设计目标只有一个：比现有同类工具明显好看，
 工具本身完整适配 Liquid Glass。
@@ -18,7 +18,7 @@
 - `Sources/Models.swift` — App 模块模型与候选名单
 - `Sources/Engine.swift` — 引擎协议（检查/开启/还原），当前为演示实现，
   后续桥接开源核心模块（GPL-3.0，保留署名）
-- `Sources/HomeView.swift` — 璃光首页
+- `Sources/HomeView.swift` — 大玻璃首页
 - `Sources/ExploreView.swift` — 探索：待验证候选 App
 - `Sources/SafetyView.swift` — 安全：通道状态、备份与还原
 - `Sources/AboutView.swift` — 关于与开源致谢

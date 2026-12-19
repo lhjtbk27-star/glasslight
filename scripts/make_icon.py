@@ -20,13 +20,34 @@ d.ellipse([180, 620, 940, 1380], fill=(0, 170, 110))
 img = Image.blend(img, glow.filter(ImageFilter.GaussianBlur(160)), 0.55)
 
 d = ImageDraw.Draw(img, "RGBA")
-d.rounded_rectangle([252, 252, 772, 772], radius=150,
-                    fill=(255, 255, 255, 70), outline=(255, 255, 255, 220), width=6)
-d.rounded_rectangle([292, 292, 732, 520], radius=110, fill=(255, 255, 255, 55))
-cx = cy = 512
-pts = [(cx, cy - 170), (cx + 42, cy - 42), (cx + 170, cy), (cx + 42, cy + 42),
-       (cx, cy + 170), (cx - 42, cy + 42), (cx - 170, cy), (cx - 42, cy - 42)]
-d.polygon(pts, fill=(255, 255, 255, 245))
+# One BIG glass pane filling the canvas: thick translucent slab,
+# bright rim, diagonal light streak, sparkle at the corner.
+d.rounded_rectangle([96, 96, 928, 928], radius=210,
+                    fill=(255, 255, 255, 64), outline=(255, 255, 255, 235), width=10)
+d.rounded_rectangle([140, 140, 884, 884], radius=175,
+                    outline=(255, 255, 255, 90), width=4)
+# diagonal sheen
+sheen = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+sd = ImageDraw.Draw(sheen)
+sd.polygon([(300, 928), (640, 96), (820, 96), (480, 928)], fill=(255, 255, 255, 52))
+sd.polygon([(520, 928), (860, 96), (928, 96), (588, 928)], fill=(255, 255, 255, 30))
+mask = Image.new("L", (S, S), 0)
+ImageDraw.Draw(mask).rounded_rectangle([96, 96, 928, 928], radius=210, fill=255)
+img.paste(Image.alpha_composite(img.convert("RGBA"), sheen).convert("RGB"), (0, 0), mask)
+d = ImageDraw.Draw(img, "RGBA")
+d.rounded_rectangle([96, 96, 928, 928], radius=210, outline=(255, 255, 255, 235), width=10)
+# big sparkle, lower right
+cx, cy, r = 660, 650, 190
+pts = [(cx, cy - r), (cx + r * 0.24, cy - r * 0.24), (cx + r, cy),
+       (cx + r * 0.24, cy + r * 0.24), (cx, cy + r),
+       (cx - r * 0.24, cy + r * 0.24), (cx - r, cy), (cx - r * 0.24, cy - r * 0.24)]
+d.polygon(pts, fill=(255, 255, 255, 248))
+# small sparkle, upper left
+cx, cy, r = 330, 320, 84
+pts = [(cx, cy - r), (cx + r * 0.24, cy - r * 0.24), (cx + r, cy),
+       (cx + r * 0.24, cy + r * 0.24), (cx, cy + r),
+       (cx - r * 0.24, cy + r * 0.24), (cx - r, cy), (cx - r * 0.24, cy - r * 0.24)]
+d.polygon(pts, fill=(255, 255, 255, 220))
 img.save("Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png")
 print("icon ok")
 
@@ -93,36 +114,40 @@ def _artwork(bundle_id, term, country):
         print(f"search {term} failed: {e}")
     return None, ""
 
-# Some store icons currently carry promo badges at the bottom
-# (e.g. Taobao/Dianping during sales). Crop the badge strip and
-# re-center the artwork on its background color for a clean icon.
-CLEAN_CROP = {"dianping": 0.70, "taobao": 0.72, "netease": 0.74, "tencentvideo": 0.66}
+# Pinned clean icons: these apps' current store artwork carries promo
+# badge strips, so use the clean pre-promo artwork instead.
+OVERRIDES = {
+    "dianping": "https://img01.yzcdn.cn/upload_files/2023/12/11/FjKqnMzUATfkfH1ET5zue36VOUil.png",
+    "taobao": "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource221/v4/8a/e7/ed/8ae7edcf-88a1-2aa5-111f-9b56afab4428/Placeholder.mill/400x400bb-75.webp",
+    "netease": "https://img.95262.com/images/36/2f/26ce84f784563e49000ca7c14d6d6ad796e62f36.png",
+    "tencentvideo": "https://tse2-mm.cn.bing.net/th/id/OIP-C.pLAYcaw1itJrBL6Q9VtD5QHaHa",
+}
 
-def _clean(app_id, blob):
-    if app_id not in CLEAN_CROP:
-        return blob
+def _to_png(blob):
     import io
     im = Image.open(io.BytesIO(blob)).convert("RGB")
-    w, h = im.size
-    side = int(h * CLEAN_CROP[app_id])
-    canvas = Image.new("RGB", (w, h), im.getpixel((4, 4)))
-    canvas.paste(im.crop((0, 0, w, side)), (0, (h - side) // 2))
+    if im.size != (256, 256):
+        im = im.resize((256, 256))
     out = io.BytesIO()
-    canvas.save(out, "PNG")
+    im.save(out, "PNG")
     return out.getvalue()
 
 for app_id, (bundle_id, term, country) in APPS.items():
-    url, track = _artwork(bundle_id, term, country)
+    if app_id in OVERRIDES:
+        url, track = OVERRIDES[app_id], "pinned-clean"
+    else:
+        url, track = _artwork(bundle_id, term, country)
     if not url:
         print(f"ICON MISSING {app_id} ({bundle_id})")
         continue
     # Ask Apple CDN for a crisp 256px PNG rendition.
-    url = url.replace("512x512bb", "256x256bb").replace("512x512", "256x256")
+    if app_id not in OVERRIDES:
+        url = url.replace("512x512bb", "256x256bb").replace("512x512", "256x256")
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "GlasslightBuild/1.0"})
         with urllib.request.urlopen(req, timeout=20) as r:
             blob = r.read()
-        blob = _clean(app_id, blob)
+        blob = _to_png(blob)
         # Write as an asset-catalog imageset so Xcode always bundles it.
         iset = f"Resources/Assets.xcassets/{app_id}.imageset"
         os.makedirs(iset, exist_ok=True)

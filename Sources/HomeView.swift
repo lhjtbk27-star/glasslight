@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HomeView: View {
     @EnvironmentObject private var store: GlassStore
+    @State private var selected: Set<String> = []
 
     private let columns = [GridItem(.flexible(), spacing: 12),
                            GridItem(.flexible(), spacing: 12)]
@@ -16,25 +17,30 @@ struct HomeView: View {
                     LazyVGrid(columns: columns, spacing: 12) {
                         ForEach(store.apps) { app in
                             AppCard(app: app,
-                                    busy: store.busyIDs.contains(app.id)) {
+                                    busy: store.busyIDs.contains(app.id),
+                                    selected: selected.contains(app.id),
+                                    onSelect: {
+                                        if selected.contains(app.id) { selected.remove(app.id) }
+                                        else { selected.insert(app.id) }
+                                    }) {
                                 store.toggle(app)
                             }
                         }
                     }
-                    batchButton
                 }
                 .padding(20)
                 .padding(.bottom, 24)
             }
         }
         .foregroundStyle(.white)
+        .safeAreaInset(edge: .bottom) { batchBar }
     }
 
     private var header: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("直板璃光").font(.system(size: 28, weight: .heavy))
-                Text("GLASSLIGHT")
+                Text("大玻璃").font(.system(size: 28, weight: .heavy))
+                Text("BIGGLASS")
                     .font(.caption2.weight(.semibold)).kerning(3).opacity(0.75)
             }
             Spacer()
@@ -57,30 +63,60 @@ struct HomeView: View {
         }
     }
 
-    private var batchButton: some View {
-        Button {
-            store.lightAll()
-        } label: {
-            Label("一键点亮全部", systemImage: "sparkles")
-                .font(.headline)
-                .padding(.horizontal, 28).padding(.vertical, 14)
+    private var batchBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                selected = selected.count == store.apps.count
+                    ? [] : Set(store.apps.map(\.id))
+            } label: {
+                Label(selected.isEmpty ? "全选" : "已选 \(selected.count)",
+                      systemImage: selected.isEmpty ? "checkmark.circle" : "checkmark.circle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 14).padding(.vertical, 11)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .capsule)
+
+            Button { store.setAll(true, ids: selected) } label: {
+                Label("一键点亮", systemImage: "sparkles")
+                    .font(.headline)
+                    .padding(.horizontal, 18).padding(.vertical, 11)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.tint(.cyan).interactive(), in: .capsule)
+
+            Button { store.setAll(false, ids: selected) } label: {
+                Label("一键关闭", systemImage: "moon.fill")
+                    .font(.headline)
+                    .padding(.horizontal, 18).padding(.vertical, 11)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .capsule)
         }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.tint(.cyan).interactive(), in: .capsule)
-        .frame(maxWidth: .infinity)
-        .padding(.top, 6)
+        .padding(.horizontal, 16).padding(.vertical, 10)
     }
 }
 
 struct AppCard: View {
     let app: GlassApp
     let busy: Bool
+    let selected: Bool
+    let onSelect: () -> Void
     let onToggle: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            AppIconView(app: app, size: 44)
-                .padding(.bottom, 10)
+            HStack(alignment: .top) {
+                AppIconView(app: app, size: 44)
+                Spacer()
+                Button(action: onSelect) {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(selected ? Color.cyan : Color.white.opacity(0.45))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.bottom, 10)
             Text(app.name).font(.headline)
             Text(app.subtitle).font(.caption).opacity(0.8)
                 .padding(.bottom, 14)

@@ -42,7 +42,12 @@ final class GlassStore: ObservableObject {
         }
     }
 
-    func lightAll() {
-        for app in apps where app.state == .off { toggle(app) }
+    /// 批量开启/关闭。ids 为空表示全部可操作 App。
+    func setAll(_ enabled: Bool, ids: Set<String>) {
+        for app in apps where app.state != .readOnly
+            && (ids.isEmpty || ids.contains(app.id))
+            && (app.state == .on) != enabled {
+            toggle(app)
+        }
     }
 }

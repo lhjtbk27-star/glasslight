@@ -13,7 +13,7 @@ targets:
     info:
       path: Info.plist
       properties:
-        CFBundleDisplayName: 直板璃光
+        CFBundleDisplayName: 大玻璃
         CFBundleName: Glasslight
         UILaunchStoryboardName: ""
         UIApplicationSceneManifest:
