@@ -24,6 +24,8 @@ final class GlassStore: ObservableObject {
     @Published var apps: [GlassApp] = GlassApp.supported
     @Published var channelHealthy = true
     @Published var busyIDs: Set<String> = []
+    /// 已备份原始配置的 App（点亮前自动备份，可单独还原）
+    @Published var backupIDs: Set<String> = []
 
     private let engine: GlassEngine = DemoEngine()
 
@@ -38,6 +40,7 @@ final class GlassStore: ObservableObject {
             if let i = apps.firstIndex(where: { $0.id == app.id }) {
                 apps[i].state = target ? .on : .off
             }
+            if target { backupIDs.insert(app.id) }
             busyIDs.remove(app.id)
         }
     }
@@ -49,5 +52,25 @@ final class GlassStore: ObservableObject {
             && (app.state == .on) != enabled {
             toggle(app)
         }
+    }
+}
+
+extension GlassStore {
+    /// 单独还原某个 App 的原始配置，回到没有玻璃效果的状态。
+    func restore(_ app: GlassApp) {
+        guard backupIDs.contains(app.id), !busyIDs.contains(app.id) else { return }
+        busyIDs.insert(app.id)
+        Task {
+            try? await engine.setEnabled(false, for: app)
+            if let i = apps.firstIndex(where: { $0.id == app.id }) {
+                apps[i].state = .off
+            }
+            backupIDs.remove(app.id)
+            busyIDs.remove(app.id)
+        }
+    }
+
+    func restoreAll() {
+        for app in apps where backupIDs.contains(app.id) { restore(app) }
     }
 }

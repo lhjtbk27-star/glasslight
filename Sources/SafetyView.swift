@@ -24,11 +24,7 @@ struct SafetyView: View {
                     }
 
                     section("备份") {
-                        row(icon: "externaldrive.fill", color: .orange,
-                            title: "原始配置备份", detail: "第一次点亮某个 App 前，会自动备份它原本的配置，关掉开关时按备份还原，不用手动操作。", value: "自动")
-                        divider
-                        row(icon: "arrow.uturn.backward", color: .purple,
-                            title: "还原", detail: "在首页关掉某个 App 的开关，即按备份还原它的原始配置；批量关闭同理。", value: "关开关即还原")
+                        backupList
                     }
 
                     section("须知") {
@@ -51,6 +47,50 @@ struct SafetyView: View {
                 }
                 .padding(20)
                 .padding(.bottom, 24)
+            }
+        }
+    }
+
+    /// 每个 App 单独备份、单独还原；不满意玻璃效果就还原回原样。
+    private var backupList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            let backed = store.apps.filter { store.backupIDs.contains($0.id) }
+            if backed.isEmpty {
+                Text("点亮 App 时会自动备份它的原始配置，备份会出现在这里，可单独还原。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+            } else {
+                ForEach(backed) { app in
+                    HStack(spacing: 14) {
+                        AppIconView(app: app, size: 38)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(app.name).font(.body)
+                            Text("已备份原始配置").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("还原") { store.restore(app) }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.purple)
+                            .padding(.horizontal, 14).padding(.vertical, 7)
+                            .background(Color.purple.opacity(0.12), in: Capsule())
+                            .disabled(store.busyIDs.contains(app.id))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    if app.id != backed.last?.id { divider }
+                }
+                divider
+                Button {
+                    store.restoreAll()
+                } label: {
+                    Text("一键还原全部")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.purple)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                }
             }
         }
     }
