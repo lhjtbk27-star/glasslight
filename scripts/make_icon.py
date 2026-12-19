@@ -93,7 +93,24 @@ def _artwork(bundle_id, term, country):
         print(f"search {term} failed: {e}")
     return None, ""
 
-os.makedirs("Resources/AppIcons", exist_ok=True)
+# Some store icons currently carry promo badges at the bottom
+# (e.g. Taobao/Dianping during sales). Crop the badge strip and
+# re-center the artwork on its background color for a clean icon.
+CLEAN_CROP = {"dianping": 0.70, "taobao": 0.72, "netease": 0.74, "tencentvideo": 0.66}
+
+def _clean(app_id, blob):
+    if app_id not in CLEAN_CROP:
+        return blob
+    import io
+    im = Image.open(io.BytesIO(blob)).convert("RGB")
+    w, h = im.size
+    side = int(h * CLEAN_CROP[app_id])
+    canvas = Image.new("RGB", (w, h), im.getpixel((4, 4)))
+    canvas.paste(im.crop((0, 0, w, side)), (0, (h - side) // 2))
+    out = io.BytesIO()
+    canvas.save(out, "PNG")
+    return out.getvalue()
+
 for app_id, (bundle_id, term, country) in APPS.items():
     url, track = _artwork(bundle_id, term, country)
     if not url:
@@ -105,8 +122,15 @@ for app_id, (bundle_id, term, country) in APPS.items():
         req = urllib.request.Request(url, headers={"User-Agent": "GlasslightBuild/1.0"})
         with urllib.request.urlopen(req, timeout=20) as r:
             blob = r.read()
-        with open(f"Resources/AppIcons/{app_id}.png", "wb") as f:
+        blob = _clean(app_id, blob)
+        # Write as an asset-catalog imageset so Xcode always bundles it.
+        iset = f"Resources/Assets.xcassets/{app_id}.imageset"
+        os.makedirs(iset, exist_ok=True)
+        with open(f"{iset}/{app_id}.png", "wb") as f:
             f.write(blob)
+        with open(f"{iset}/Contents.json", "w") as f:
+            json.dump({"images": [{"filename": f"{app_id}.png", "idiom": "universal", "scale": "1x"}],
+                       "info": {"author": "xcode", "version": 1}}, f)
         print(f"ICON OK {app_id} <- {track} ({len(blob)} bytes)")
     except Exception as e:
         print(f"ICON DOWNLOAD FAILED {app_id}: {e}")
