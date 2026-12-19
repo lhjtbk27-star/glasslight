@@ -1,36 +1,24 @@
 import SwiftUI
 
-/// 极光背景：玻璃需要有内容可折射，平背景会让玻璃变成灰胶囊。
+/// 浅色底（参考 Loon 的清爽仪表盘风）：近白带一点蓝灰，
+/// 让白色卡片和底部玻璃标签栏都立得住。
 struct AuroraBackground: View {
     var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Color(red: 0.12, green: 0.23, blue: 0.54),
-                         Color(red: 0.19, green: 0.16, blue: 0.50),
-                         Color(red: 0.06, green: 0.09, blue: 0.16)],
-                startPoint: .topLeading, endPoint: .bottomTrailing)
-            Circle().fill(Color.cyan.opacity(0.55))
-                .frame(width: 340).blur(radius: 90)
-                .offset(x: -130, y: -260)
-            Circle().fill(Color.purple.opacity(0.50))
-                .frame(width: 320).blur(radius: 90)
-                .offset(x: 140, y: -120)
-            Circle().fill(Color.green.opacity(0.40))
-                .frame(width: 360).blur(radius: 100)
-                .offset(x: 40, y: 320)
-        }
+        LinearGradient(
+            colors: [Color(red: 0.96, green: 0.97, blue: 0.99),
+                     Color(red: 0.93, green: 0.95, blue: 0.98),
+                     Color(red: 0.90, green: 0.93, blue: 0.97)],
+            startPoint: .top, endPoint: .bottom)
         .ignoresSafeArea()
     }
 }
 
-/// 内容卡片：半透明实色 + 内高光，不套玻璃材质（玻璃留给控件层）。
+/// 内容卡片：纯白、大圆角、轻阴影（Loon 式模块卡）。
 struct CardStyle: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .strokeBorder(.white.opacity(0.32), lineWidth: 1))
+            .background(.white, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .shadow(color: .black.opacity(0.05), radius: 12, y: 4)
     }
 }
 
@@ -49,9 +37,12 @@ struct AppIconView: View {
                 Image(uiImage: ui)
                     .resizable()
                     .scaledToFill()
+                    // TikTok 等图标自带白边，放大裁掉
+                    .scaleEffect(app.id == "tiktok" ? 1.12 : 1.0)
             } else {
                 Image(systemName: app.symbol)
                     .font(.title3.weight(.bold))
+                    .foregroundStyle(.white)
                     .frame(width: size, height: size)
                     .background(app.tint.gradient,
                                 in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
@@ -59,8 +50,5 @@ struct AppIconView: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-                .strokeBorder(.white.opacity(0.25), lineWidth: 0.5))
     }
 }

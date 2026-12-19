@@ -1,24 +1,32 @@
 import SwiftUI
 
+/// 首页：融合 Loon 仪表盘布局——大品牌字 + 总开关、
+/// 双渐变数据卡、分区标题 + 批量胶囊、白色模块卡网格。
 struct HomeView: View {
     @EnvironmentObject private var store: GlassStore
     @State private var selected: Set<String> = []
+    @State private var editing = false
 
     private let columns = [GridItem(.flexible(), spacing: 12),
                            GridItem(.flexible(), spacing: 12)]
+
+    private var operable: [GlassApp] { store.apps.filter { $0.state != .readOnly } }
+    private var allOn: Bool { !operable.isEmpty && operable.allSatisfy { $0.state == .on } }
 
     var body: some View {
         ZStack {
             AuroraBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 16) {
                     header
-                    hero
-                    batchBar
+                    statCards
+                    sectionHeader
+                    if editing { batchBar }
                     LazyVGrid(columns: columns, spacing: 12) {
                         ForEach(store.apps) { app in
                             AppCard(app: app,
                                     busy: store.busyIDs.contains(app.id),
+                                    editing: editing,
                                     selected: selected.contains(app.id),
                                     onSelect: {
                                         if selected.contains(app.id) { selected.remove(app.id) }
@@ -31,52 +39,98 @@ struct HomeView: View {
                 }
                 .padding(20)
                 .padding(.bottom, 24)
+                .animation(.spring(duration: 0.35), value: editing)
             }
         }
-        .foregroundStyle(.white)
     }
 
     private var header: some View {
-        HStack(alignment: .top) {
+        HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("大玻璃").font(.system(size: 28, weight: .heavy))
                 Text("BIGGLASS")
-                    .font(.caption2.weight(.semibold)).kerning(3).opacity(0.75)
+                    .font(.system(size: 36, weight: .heavy))
+                    .foregroundStyle(
+                        LinearGradient(colors: [.cyan, .blue, .purple],
+                                       startPoint: .leading, endPoint: .trailing))
+                Label(store.channelHealthy ? "大玻璃 · 通道正常" : "大玻璃 · 通道异常",
+                      systemImage: store.channelHealthy ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.cyan)
             }
             Spacer()
-            Label(store.channelHealthy ? "通道正常" : "通道异常",
-                  systemImage: store.channelHealthy ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                .font(.footnote.weight(.semibold))
-                .padding(.horizontal, 12).padding(.vertical, 7)
-                .glassEffect(.regular.interactive(), in: .capsule)
+            Toggle("", isOn: Binding(
+                get: { allOn },
+                set: { store.setAll($0, ids: []) }))
+                .labelsHidden()
+                .tint(.orange)
+                .scaleEffect(1.25)
         }
     }
 
-    private var hero: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("\(store.litCount) / \(store.apps.count) 已点亮")
-                .font(.system(size: 40, weight: .heavy))
-                .contentTransition(.numericText())
-                .animation(.spring, value: store.litCount)
-            Text("给直板 iPhone 的液态玻璃开关")
-                .font(.subheadline).opacity(0.85)
+    private var statCards: some View {
+        HStack(spacing: 12) {
+            statCard(title: "已点亮", value: "\(store.litCount)",
+                     icon: "sparkles",
+                     colors: [Color(red: 0.16, green: 0.85, blue: 0.45),
+                              Color(red: 0.10, green: 0.75, blue: 0.65)])
+            statCard(title: "未点亮", value: "\(operable.count - store.litCount)",
+                     icon: "moon.fill",
+                     colors: [Color(red: 0.45, green: 0.40, blue: 0.98),
+                              Color(red: 0.35, green: 0.55, blue: 0.98)])
         }
     }
 
-    /// 批量操作收进顶部一条玻璃栏：全选 / 点亮 / 关闭，
-    /// 不再悬浮在底部和标签栏打架。
+    private func statCard(title: String, value: String, icon: String,
+                          colors: [Color]) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.subheadline).opacity(0.9)
+                Text(value)
+                    .font(.system(size: 30, weight: .bold))
+                    .contentTransition(.numericText())
+                    .animation(.spring, value: value)
+            }
+            Spacer()
+            Image(systemName: icon)
+                .font(.system(size: 34, weight: .bold))
+                .opacity(0.45)
+        }
+        .foregroundStyle(.white)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    private var sectionHeader: some View {
+        HStack {
+            Text("应用").font(.system(size: 26, weight: .bold))
+            Spacer()
+            Button(editing ? "完成" : "批量") {
+                editing.toggle()
+                if !editing { selected = [] }
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 16).padding(.vertical, 7)
+            .background(Color.blue.opacity(0.12), in: Capsule())
+            .foregroundStyle(.blue)
+        }
+        .padding(.top, 4)
+    }
+
+    /// 批量栏只在编辑模式出现，收在分区标题下，不悬浮。
     private var batchBar: some View {
         HStack(spacing: 0) {
             batchItem(selected.isEmpty ? "全选" : "已选 \(selected.count)",
                       icon: selected.isEmpty ? "checkmark.circle" : "checkmark.circle.fill") {
-                selected = selected.count == store.apps.count
-                    ? [] : Set(store.apps.map(\.id))
+                selected = selected.count == operable.count
+                    ? [] : Set(operable.map(\.id))
             }
-            Divider().frame(height: 22).overlay(Color.white.opacity(0.35))
+            Divider().frame(height: 22)
             batchItem("一键点亮", icon: "sparkles") {
                 store.setAll(true, ids: selected)
             }
-            Divider().frame(height: 22).overlay(Color.white.opacity(0.35))
+            Divider().frame(height: 22)
             batchItem("一键关闭", icon: "moon.fill") {
                 store.setAll(false, ids: selected)
             }
@@ -103,6 +157,7 @@ struct HomeView: View {
 struct AppCard: View {
     let app: GlassApp
     let busy: Bool
+    let editing: Bool
     let selected: Bool
     let onSelect: () -> Void
     let onToggle: () -> Void
@@ -110,29 +165,35 @@ struct AppCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top) {
-                AppIconView(app: app, size: 44)
+                AppIconView(app: app, size: 46)
                 Spacer()
-                Button(action: onSelect) {
-                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .font(.title3)
-                        .foregroundStyle(selected ? Color.cyan : Color.white.opacity(0.45))
+                if editing {
+                    Button(action: onSelect) {
+                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                            .font(.title3)
+                            .foregroundStyle(selected ? Color.blue : Color.gray.opacity(0.4))
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
             .padding(.bottom, 10)
             Text(app.name).font(.headline)
-            Text(app.subtitle).font(.caption).opacity(0.8)
+            Text(app.subtitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
                 .padding(.bottom, 14)
             HStack {
                 HStack(spacing: 5) {
                     Circle()
-                        .fill(app.state == .on ? Color.green : Color.white.opacity(0.4))
+                        .fill(app.state == .on ? Color.green : Color.gray.opacity(0.35))
                         .frame(width: 7, height: 7)
-                    Text(app.state.rawValue).font(.caption)
+                    Text(app.state.rawValue)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 Spacer()
                 if busy {
-                    ProgressView().tint(.white)
+                    ProgressView()
                 } else {
                     Toggle("", isOn: Binding(
                         get: { app.state == .on },
@@ -144,5 +205,8 @@ struct AppCard: View {
         }
         .padding(14)
         .glassCard()
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(editing && selected ? Color.blue.opacity(0.7) : .clear, lineWidth: 2))
     }
 }

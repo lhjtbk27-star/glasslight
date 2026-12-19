@@ -37,7 +37,7 @@ struct SafetyView: View {
                 .padding(.bottom, 24)
             }
         }
-        .foregroundStyle(.white)
+        
     }
 
     private func statusRow(title: String, detail: String, ok: Bool) -> some View {

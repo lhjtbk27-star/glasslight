@@ -48,6 +48,6 @@ struct AboutView: View {
             }
             .padding(.top, 60)
         }
-        .foregroundStyle(.white)
+        
     }
 }

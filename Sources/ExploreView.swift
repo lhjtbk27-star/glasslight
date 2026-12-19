@@ -32,6 +32,6 @@ struct ExploreView: View {
                 .padding(.bottom, 24)
             }
         }
-        .foregroundStyle(.white)
+        
     }
 }
