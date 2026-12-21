@@ -1,4 +1,4 @@
-# BigGlass 大玻璃 (XcodeGen)
+# BigGlass 大玻璃 (XcodeGen) — build retry
 name: Glasslight
 options:
   bundleIdPrefix: com.glasslight
