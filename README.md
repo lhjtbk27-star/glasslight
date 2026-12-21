@@ -46,3 +46,5 @@
 小红书：断网确认覆盖首页开关/批量/详情页全部入口；配置被服务端写回时显示“已被写回”并可直接断网重开（上游同款实现亦无法锁文件防回写，锁 MMKV 会导致加载失败）。探索页候选按 2026-12-21 核查更新。
 
 <!-- build retrigger 2026-12-22: macOS runner queue timeout on #25-#28 -->
+
+<!-- build retrigger 2: #29 also queue-timed-out -->
