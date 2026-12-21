@@ -48,3 +48,5 @@
 <!-- build retrigger 2026-12-22: macOS runner queue timeout on #25-#28 -->
 
 <!-- build retrigger 2: #29 also queue-timed-out -->
+
+<!-- build retrigger 3: #30 also queue-timed-out -->
