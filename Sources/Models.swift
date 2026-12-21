@@ -3,6 +3,8 @@ import SwiftUI
 enum GlassState: String {
     case on = "已开启"
     case off = "未开启"
+    /// 本工具记录为已开启，但核心 inspect 实测配置已被目标 App 写回（目前仅小红书）。
+    case rewritten = "已被写回"
     case candidate = "待验证"
     case readOnly = "仅检查"
     case warning = "异常"
@@ -32,11 +34,16 @@ struct GlassApp: Identifiable {
     /// 需显式传给核心的目标包名（哔哩哔哩国内/国际共用模块，缺配置核心会报错）。
     var coreBundleID: String? { id == "bilibili" ? "tv.danmaku.bilianime" : nil }
 
+    /// 小红书开启断网确认弹窗（首页开关 / 批量一键点亮 / 详情页共用同一套话术，
+    /// 避免某个入口绕过弹窗联网裸写、配置被服务端同步整表写回）。
+    static let xhsConfirmTitle = "请先断网并完全退出小红书"
+    static let xhsConfirmMessage = "请确认：已打开飞行模式（或关闭 Wi-Fi 与蜂窝数据），并已从后台彻底划掉小红书。写入后保持断网打开小红书，确认玻璃出现后，先完全退出小红书，再恢复网络；联网状态下开启、或确认后直接恢复网络，服务端同步都可能把配置覆盖回去。"
+
     /// 详情页顶部警告（各 App 特殊前提，源自上游模块实际行为）。
     var warningText: String {
         switch id {
         case "xhs":
-            return "开启前必须断网并完全退出小红书：打开飞行模式（或关 Wi-Fi 与蜂窝数据）→ 回本页开启 → 保持断网打开小红书确认玻璃出现后再恢复网络，否则联网同步会把配置覆盖回去。"
+            return "开启前必须断网并完全退出小红书：打开飞行模式（或关 Wi-Fi 与蜂窝数据）并从后台彻底划掉小红书 → 回本页开启 → 保持断网打开小红书确认玻璃出现 → 先完全退出小红书，再恢复网络。联网状态下开启、或确认后直接恢复网络，服务端同步都可能把配置覆盖回去。"
         case "qq":
             return "请先完全退出 QQ，设置后再重新打开。注意：QQ 9.3.95 的液态玻璃需 iOS 27 及以上、非 SE 机型，系统版本不够时写入也不会生效。"
         case "tiktok":
@@ -67,7 +74,7 @@ struct GlassApp: Identifiable {
     var configNotes: [String] {
         switch id {
         case "wechat": return ["数据位置：微信容器 Library/Caches/<账号哈希>/mmexpt", "实验键：clicfg_ios26_redesign_enabled", "开启后锁定缓存防回写；关闭时解锁并还原"]
-        case "xhs": return ["建议断网开启，断网启动确认后再恢复网络", "小红书升级后先打开一次新版并完全退出再写入", "更改模式后，关闭再开启才会生效"]
+        case "xhs": return ["断网开启、断网启动确认玻璃后，先完全退出小红书再恢复网络", "配置被服务端同步写回后状态会显示“已被写回”，断网重新开启即可", "小红书升级后先打开一次新版并完全退出再写入", "更改模式后，关闭再开启才会生效"]
         case "qq": return ["按 QQ 号分别设置，换号后需重新检查", "QQ 9.3.95 需 iOS 27 及以上、非 SE 机型"]
         case "x": return ["各账号单独设置，切换账号后请重新检查"]
         case "bilibili": return ["仅国内版；与国际版配置互相独立", "开启后完全退出再重新打开生效"]
@@ -92,12 +99,13 @@ extension GlassApp {
         .init(id: "tiktok",  name: "TikTok",   subtitle: "当前仅检查",     symbol: "music.note",          tint: .purple, state: .readOnly),
     ]
 
+    // 探索页只放待验证可解锁的候选（2026-12-21 核查）：QQ 音乐官方已适配直板
+    // （App 内手动开液态玻璃模式）、酷狗音乐官方局部适配（液态玻璃播放器/小组件），
+    // 两者移出候选；美团仅 Duo 适配、无隐藏开关证据、无上游模块，排首位优先验证。
     static let candidates: [GlassApp] = [
-        .init(id: "qqmusic", name: "QQ 音乐",    subtitle: "Duo 已适配 · 待验证", symbol: "music.note",   tint: .green,  state: .candidate),
+        .init(id: "meituan", name: "美团",       subtitle: "Duo 已适配 · 优先验证", symbol: "fork.knife",   tint: .yellow, state: .candidate),
         .init(id: "netease", name: "网易云音乐", subtitle: "Duo 已适配 · 待验证", symbol: "cloud.fill",   tint: .red,    state: .candidate),
-        .init(id: "kugou",   name: "酷狗音乐",   subtitle: "Duo 已适配 · 待验证", symbol: "headphones",   tint: .blue,   state: .candidate),
         .init(id: "tencentvideo", name: "腾讯视频", subtitle: "导航层已重做 · 待验证", symbol: "tv.fill", tint: .blue, state: .candidate),
-        .init(id: "meituan", name: "美团",       subtitle: "Duo 已优化 · 待验证", symbol: "fork.knife",   tint: .yellow, state: .candidate),
         .init(id: "dingtalk",name: "钉钉",       subtitle: "深度适配 · 第二档",   symbol: "bell.fill",    tint: .blue,   state: .candidate),
         .init(id: "feishu",  name: "飞书",       subtitle: "深度适配 · 第二档",   symbol: "paperplane.fill", tint: .teal, state: .candidate),
         .init(id: "wps",     name: "WPS",        subtitle: "深度适配 · 第二档",   symbol: "doc.fill",     tint: .red,    state: .candidate),

@@ -6,11 +6,25 @@ struct HomeView: View {
     @EnvironmentObject private var store: GlassStore
     @State private var selected: Set<String> = []
     @State private var editing = false
+    /// 小红书开启断网确认：首页开关与批量一键点亮都必须先过弹窗，不许联网裸写。
+    private enum XHSConfirm { case single, batch }
+    @State private var xhsConfirm: XHSConfirm = .single
+    @State private var showXHSConfirm = false
 
     private let columns = [GridItem(.flexible(), spacing: 12),
                            GridItem(.flexible(), spacing: 12)]
 
     private var operable: [GlassApp] { store.operable }
+
+    /// 首页卡片开关：开小红书（含已被写回后重开）先弹断网确认；关闭/还原不弹窗。
+    private func handleToggle(_ app: GlassApp) {
+        if app.id == "xhs", app.state != .on {
+            xhsConfirm = .single
+            showXHSConfirm = true
+        } else {
+            store.toggle(app)
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -33,7 +47,7 @@ struct HomeView: View {
                                         if selected.contains(app.id) { selected.remove(app.id) }
                                         else { selected.insert(app.id) }
                                     }) {
-                                store.toggle(app)
+                                handleToggle(app)
                             }
                             NavigationLink(value: app.id) { card }
                                 .buttonStyle(.plain)
@@ -45,6 +59,26 @@ struct HomeView: View {
                 .padding(.bottom, 24)
             }
             .scrollEdgeEffectStyle(.hard, for: .top)
+        }
+        .alert(GlassApp.xhsConfirmTitle, isPresented: $showXHSConfirm) {
+            Button("取消", role: .cancel) {}
+            if xhsConfirm == .batch, selected.count > 1 {
+                Button("跳过小红书，点亮其余") {
+                    store.setAll(true, ids: selected.subtracting(["xhs"]))
+                }
+            }
+            Button(xhsConfirm == .batch ? "已断网并退出，含小红书一起开启"
+                                        : "已断网并退出，继续开启") {
+                if xhsConfirm == .batch {
+                    store.setAll(true, ids: selected)
+                } else if let xhs = store.app(id: "xhs") {
+                    store.setToggle(xhs, on: true)
+                }
+            }
+        } message: {
+            Text(xhsConfirm == .batch
+                 ? "本次一键点亮包含小红书。\(GlassApp.xhsConfirmMessage)"
+                 : GlassApp.xhsConfirmMessage)
         }
         .navigationTitle("大玻璃")
         .navigationBarTitleDisplayMode(.large)
@@ -160,7 +194,14 @@ struct HomeView: View {
     private var batchBar: some View {
         HStack(spacing: 12) {
             Button {
-                store.setAll(true, ids: selected)
+                // 批量包含小红书时同样先弹断网确认，确认后含小红书一起开启，
+                // 也可在弹窗里选择跳过小红书只点亮其余。
+                if selected.contains("xhs") {
+                    xhsConfirm = .batch
+                    showXHSConfirm = true
+                } else {
+                    store.setAll(true, ids: selected)
+                }
             } label: {
                 Label("一键点亮", systemImage: "sparkles")
                     .font(.body.weight(.semibold))
@@ -249,6 +290,9 @@ struct AppCard: View {
             }
         } else if app.state == .warning {
             Label("异常", systemImage: "exclamationmark.triangle.fill")
+                .font(.caption.weight(.semibold)).foregroundStyle(.orange)
+        } else if app.state == .rewritten {
+            Label("已被写回", systemImage: "arrow.uturn.backward.circle.fill")
                 .font(.caption.weight(.semibold)).foregroundStyle(.orange)
         } else {
             HStack(spacing: 5) {

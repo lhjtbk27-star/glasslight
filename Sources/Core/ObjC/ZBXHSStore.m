@@ -620,11 +620,19 @@ static XHSCommitStatus XHSCommitConfig(NSString *repPath, NSString *mmkvPath, NS
     if (!container) return ZBRes(NO, @"未找到小红书，请先安装并打开一次，再刷新。", log, @{});
     NSString *repPath = nil, *mmkvPath = nil, *crcPath = nil;
     XHSConfigPaths(container, &repPath, &mmkvPath, &crcPath);
-    if (XHSAnyConfigLocked(repPath, mmkvPath, crcPath)) {
-        [log appendString:@"检测到旧版本留下的配置锁定，正在解除以恢复小红书读取…\n"];
-        XHSSetConfigLocked(repPath, mmkvPath, crcPath, NO, log);
+    // 检查只报告锁定状态、不自动解锁：锁可能是其他工具留下的，检查是只读动作，
+    // 不该顺手破坏别人的锁。解锁保留在开启/还原/关闭的写入路径里。
+    BOOL repLocked = ZBIsFrozen(repPath);
+    BOOL mmkvLocked = ZBIsFrozen(mmkvPath);
+    BOOL crcLocked = ZBIsFrozen(crcPath);
+    if (repLocked || mmkvLocked || crcLocked) {
+        [log appendFormat:@"配置锁定：检测到锁定（JSON %@ / MMKV %@ / 校验 %@），检查不自动解锁，开启/还原/关闭时才会解除；锁定会导致小红书无法读写 MMKV、玻璃失效\n",
+            repLocked ? @"已锁定" : @"未锁定",
+            mmkvLocked ? @"已锁定" : @"未锁定",
+            crcLocked ? @"已锁定" : @"未锁定"];
+    } else {
+        [log appendString:@"配置锁定：未锁定（保持可读写，确保小红书能正常加载 MMKV）\n"];
     }
-    [log appendString:@"配置锁定：未锁定（保持可读写，确保小红书能正常加载 MMKV）\n"];
     [log appendFormat:@"配置 JSON：%@\n", ZBFileExists(repPath) ? @"存在" : @"缺失"];
     [log appendFormat:@"MMKV：%@ / 校验：%@\n", ZBFileExists(mmkvPath) ? @"存在" : @"缺失", ZBFileExists(crcPath) ? @"存在" : @"缺失"];
     NSDictionary *rep = nil;
@@ -669,7 +677,13 @@ static XHSCommitStatus XHSCommitConfig(NSString *repPath, NSString *mmkvPath, NS
         @"jsonReadable": @(rep != nil),
         @"mmkvReadable": @(decoded),
         @"canRestore": @(hasBackup),
-        @"locked": @NO,
+        // 三份文件的真实锁定状态（任一锁定即为 locked，明细见 lockedFiles）。
+        @"locked": @(repLocked || mmkvLocked || crcLocked),
+        @"lockedFiles": @{
+            @"json": @(repLocked),
+            @"mmkv": @(mmkvLocked),
+            @"crc": @(crcLocked),
+        },
     } mutableCopy];
     if (profile && rep && decoded) {
         info[@"enabled"] = @(on);

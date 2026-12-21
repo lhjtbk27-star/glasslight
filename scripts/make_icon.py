@@ -80,9 +80,9 @@ APPS = {
     "weibo": ("com.sina.weibo", "微博", "CN"),
     "x": ("com.atebits.Tweetie2", "X", "US"),
     "tiktok": ("com.zhiliaoapp.musically", "TikTok", "US"),
-    "qqmusic": ("com.tencent.QQMusic", "QQ音乐", "CN"),
+    # 探索页候选（与 Models.swift candidates 同步）：QQ 音乐官方已适配直板、
+    # 酷狗音乐官方局部适配，已移出候选，不再抓取图标。
     "netease": ("com.netease.cloudmusic", "网易云音乐", "CN"),
-    "kugou": ("com.kugou.kugou1002", "酷狗音乐", "CN"),
     "tencentvideo": ("com.tencent.live4iphone", "腾讯视频", "CN"),
     "meituan": ("com.meituan.imeituan", "美团", "CN"),
     "dingtalk": ("com.laiwang.DingTalk", "钉钉", "CN"),

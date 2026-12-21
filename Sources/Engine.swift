@@ -111,6 +111,8 @@ final class GlassStore: ObservableObject {
             let outcome = OperationOutcome(ok: result.ok, message: result.message, date: Date())
             let logText = result.log
             let enabledInfo = (result.info["enabled"] as? NSNumber)?.boolValue
+            // 小红书 inspect 实测：记录为已开启但配置已被服务端同步写回。
+            let rewrittenInfo = (result.info["rewritten"] as? NSNumber)?.boolValue ?? false
             DispatchQueue.main.async {
                 self.outcomes[app.id] = outcome
                 self.logs[app.id] = logText
@@ -118,7 +120,12 @@ final class GlassStore: ObservableObject {
                     // 操作成功即证明沙盒可达；失败原因多样（配置缺失等），不据此判未连接。
                     self.sandboxState = .connected
                 }
-                if let enabledInfo, result.ok {
+                if rewrittenInfo, result.ok, action == .inspect {
+                    // 状态说真话：显示“已被写回”而非缓存里的“已开启”，开关可直接重开。
+                    // 不清 ZBEnabled 缓存——核心靠它判定 rewritten，清掉后下次检查就测不出写回；
+                    // 重开成功或关闭/还原成功时再由下面的分支改写缓存。
+                    self.setState(app.id, .rewritten)
+                } else if let enabledInfo, result.ok {
                     self.setState(app.id, enabledInfo ? .on : .off)
                     UserDefaults.standard.set(enabledInfo, forKey: "ZBEnabled_\(moduleID)")
                 } else if !result.ok, action != .inspect, app.isCoreConnected {
@@ -184,15 +191,23 @@ final class GlassStore: ObservableObject {
     }
 
     /// 首页卡片开关（仅已接核心的 App 可用）。
+    /// rewritten 态点开关是直接重开（不是先关闭）；小红书重开/开启的断网确认由首页弹窗把关。
     func toggle(_ app: GlassApp) {
         guard app.isCoreConnected else { return }
         setToggle(app, on: app.state != .on)
     }
 
     /// 批量开启/关闭：逐个串行走同一开关逻辑，单个失败不中断后续。
+    /// 小红书开启时不按开关缓存跳过：缓存可能是“已开启”但配置已被写回（且未必刚检查过），
+    /// 选中即直接重写；断网确认由首页批量弹窗把关，确认后才走到这里。
+    /// 关闭时 rewritten 态同样要走还原（清缓存与备份语义），不跳过。
     func setAll(_ enabled: Bool, ids: Set<String>) {
-        let queue = operable.filter {
-            (ids.isEmpty || ids.contains($0.id)) && ($0.state == .on) != enabled
+        let queue = operable.filter { app in
+            guard ids.isEmpty || ids.contains(app.id) else { return false }
+            if app.id == "xhs" {
+                return enabled || app.state == .on || app.state == .rewritten
+            }
+            return (app.state == .on) != enabled
         }
         runBatch(queue, index: 0, on: enabled)
     }

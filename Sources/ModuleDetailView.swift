@@ -34,13 +34,13 @@ struct ModuleDetailView: View {
             }
             .scrollEdgeEffectStyle(.hard, for: .top)
         }
-        .alert("请先断网并完全退出小红书", isPresented: $showXHSConfirm) {
+        .alert(GlassApp.xhsConfirmTitle, isPresented: $showXHSConfirm) {
             Button("取消", role: .cancel) {}
             Button("已断网并退出，继续开启") {
                 if let app { store.setToggle(app, on: true) }
             }
         } message: {
-            Text("请确认：已从后台彻底划掉小红书，并已打开飞行模式或关闭 Wi-Fi 与蜂窝数据。写入后保持断网打开小红书，确认玻璃出现后再恢复网络。")
+            Text(GlassApp.xhsConfirmMessage)
         }
         .navigationTitle(app?.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
@@ -76,6 +76,9 @@ struct ModuleDetailView: View {
         } else if app.state == .on {
             Label("已开启", systemImage: "checkmark.circle.fill")
                 .font(.caption.weight(.semibold)).foregroundStyle(.green)
+        } else if app.state == .rewritten {
+            Label("已被小红书写回，断网重新开启即可", systemImage: "arrow.uturn.backward.circle.fill")
+                .font(.caption.weight(.semibold)).foregroundStyle(.orange)
         } else if app.state == .warning {
             Label("异常，请看下方结果与日志", systemImage: "exclamationmark.triangle.fill")
                 .font(.caption.weight(.semibold)).foregroundStyle(.orange)
@@ -103,7 +106,8 @@ struct ModuleDetailView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("液态玻璃").font(.body.weight(.semibold))
                     Text(app.isReadOnlyCheck ? "仅只读检查，不写入"
-                         : (app.state == .on ? "已开启" : "未开启"))
+                         : (app.state == .on ? "已开启"
+                            : (app.state == .rewritten ? "已被小红书写回，可直接重新开启" : "未开启")))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -186,7 +190,8 @@ struct ModuleDetailView: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 14).padding(.vertical, 12)
 
-            if app.isCoreConnected, hasBackup, app.state == .on || app.state == .warning {
+            if app.isCoreConnected, hasBackup,
+               app.state == .on || app.state == .warning || app.state == .rewritten {
                 Divider().padding(.leading, 66)
                 Button {
                     store.setToggle(app, on: false)
@@ -221,6 +226,7 @@ struct ModuleDetailView: View {
             return app.state == .on ? "已备份（在哔哩哔哩容器内）" : "开启时自动备份"
         }
         if hasBackup {
+            if app.id == "xhs" { return "已备份原始配置（不锁定文件）" }
             return app.state == .on ? "已备份 · 缓存已锁定" : "已备份原始配置"
         }
         return "暂无备份"
