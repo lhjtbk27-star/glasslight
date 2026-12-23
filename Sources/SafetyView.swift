@@ -35,7 +35,7 @@ struct SafetyView: View {
 
                     section("关于") {
                         row(icon: "sparkles", color: .cyan,
-                            title: "大玻璃 BigGlass", detail: "给直板 iPhone 的液态玻璃开关。界面与品牌为本项目原创，核心基于 GPL-3.0 开源项目。免费开源，禁止倒卖与付费代装。", value: "v0.3.0")
+                            title: "大玻璃 BigGlass", detail: "给直板 iPhone 的液态玻璃开关。界面与品牌为本项目原创，核心基于 GPL-3.0 开源项目。免费开源，禁止倒卖与付费代装。", value: "v0.4.1")
                         divider
                         row(icon: "heart.fill", color: .red,
                             title: "开源致谢", detail: "核心模块基于开源项目 GlassForSlabs（含 IoSBosed、hotd0g、worse_query 及 WCLab 等上游），遵循 GPL-3.0，完整许可证与致谢见包内 LICENSE 与 OpenSourceNotice.txt。修改可能触发目标 App 风控，重要账号请谨慎。", value: "GPL-3.0")
@@ -172,16 +172,29 @@ struct SafetyView: View {
     private var systemVersionRow: some View {
         let os = ProcessInfo.processInfo.operatingSystemVersion
         let version = "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)"
+        let connected = store.sandboxState == .connected
         let state: (String, Color, String) = {
             if os.majorVersion < 26 {
                 return ("未通过", .orange, "低于 iOS 26.0，本工具无法运行。")
             }
-            if os.majorVersion > 27 || (os.majorVersion == 27 && os.minorVersion > 3) {
-                return ("未通过", .orange,
-                        "高于 hotd0g 标称支持的 iOS 27.3，漏洞可能已被系统修补；若沙盒未连接，多半是这个原因。")
+            // hotd0g 标称支持 iOS 15.0–27.3；27.4 beta 实测漏洞仍未修复。
+            // 沙盒已连接即是实测证明，不再按版本号误报未通过。
+            if os.majorVersion == 27 && os.minorVersion == 4 {
+                return connected
+                    ? ("通过", .green,
+                       "hotd0g 标称支持 iOS 15.0–27.3，iOS 27.4 beta 实测漏洞仍未修复；沙盒已连接，证明当前系统可用。")
+                    : ("待确认", .orange,
+                       "hotd0g 标称支持 iOS 15.0–27.3，iOS 27.4 beta 实测漏洞仍未修复。点上方“重新检测”，沙盒能连接即证明可用。")
+            }
+            if os.majorVersion > 27 || (os.majorVersion == 27 && os.minorVersion > 4) {
+                return connected
+                    ? ("通过", .green,
+                       "高于已实测的 iOS 27.4 beta，但沙盒已连接，证明当前系统漏洞仍可用。")
+                    : ("未通过", .orange,
+                       "高于已实测的 iOS 27.4 beta，漏洞可能已被系统修补；若沙盒未连接，多半是这个原因。")
             }
             return ("通过", .green,
-                    "在 hotd0g 标称范围（iOS 15.0–27.3）内，且满足本工具 iOS 26.0+ 要求。升级系统前请先确认新版本仍可用。")
+                    "在 hotd0g 标称范围（iOS 15.0–27.3）内，且满足本工具 iOS 26.0+ 要求；iOS 27.4 beta 亦实测可用。升级系统前请先确认新版本仍可用。")
         }()
         return row(icon: "iphone", color: .gray,
                    title: "系统版本",
