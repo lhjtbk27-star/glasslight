@@ -19,11 +19,14 @@ NS_ASSUME_NONNULL_BEGIN
 /// variant：用户选择的开启变体（如小红书 0=全局/1=直板优化，TikTok 0=全开/1=仅底栏），无变体传 0。
 + (instancetype)contextForModuleID:(NSString *)moduleID
                           bundleID:(nullable NSString *)bundleID
-                           variant:(NSInteger)variant;
+                           variant:(NSInteger)variant
+                           account:(nullable NSString *)account;
 
 @property (nonatomic, readonly) NSString *moduleID;
 @property (nonatomic, readonly, nullable) NSString *bundleID;
 @property (nonatomic, readonly) NSInteger variant;
+/// 账号标识（Instagram 等按账号操作的模块使用；其余模块为 nil）。
+@property (nonatomic, readonly, nullable) NSString *account;
 
 /// 操作日志累积缓冲；模块处理块把它交给现有 store 方法填写，最终进入 ISBResult.log。
 @property (nonatomic, readonly) NSMutableString *log;

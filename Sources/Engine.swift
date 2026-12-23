@@ -24,7 +24,8 @@ struct SandboxPrereq: Equatable {
 ///
 /// 真实核心为 GPL-3.0 开源项目 GlassForSlabs 的 ObjC 模块
 /// （Sources/Core/ObjC，含 IoSBosed 分发框架），经桥接头暴露给 Swift。
-/// 全部 App 已接通真实核心；TikTok 上游仅只读检查，不开放开关。
+/// 全部 App 已接通真实核心（上游 v2.2：TikTok 恢复写入，
+/// 新增 Facebook / Instagram / YouTube）。
 ///
 /// 开关语义与核心一致：开启时备份原始配置并锁定缓存防回写；
 /// 关闭时优先 restore 还原原始设置并解锁，restore 失败且模块支持时再 disable。
@@ -48,6 +49,12 @@ final class GlassStore: ObservableObject {
     @Published var xhsMode: Int = UserDefaults.standard.object(forKey: "BGXHSMode") as? Int ?? 1 {
         didSet { UserDefaults.standard.set(xhsMode, forKey: "BGXHSMode") }
     }
+    /// Instagram 底栏样式：0 = 系统原生样式（核心 variant 0，默认），1 = Instagram 自制样式。
+    @Published var igStyle: Int = UserDefaults.standard.object(forKey: "BGIGStyle") as? Int ?? 0 {
+        didSet { UserDefaults.standard.set(igStyle, forKey: "BGIGStyle") }
+    }
+    /// 最近一次检查返回的模块信息（Instagram 账号列表等）。
+    @Published var moduleInfo: [String: [String: Any]] = [:]
 
     init() {
         // 开关回显缓存（与核心约定键一致）；真实状态以详情页检查结果为准。
@@ -93,29 +100,30 @@ final class GlassStore: ObservableObject {
     }
 
     /// 在后台队列执行一次核心动作，回到主线程更新状态/结果/日志。
-    private func run(_ app: GlassApp, action: CoreAction,
+    private func run(_ app: GlassApp, action: CoreAction, account: String? = nil,
                      completion: ((Bool) -> Void)? = nil) {
-        // TikTok 仅允许只读 inspect；其余动作必须已接核心。
-        guard (app.isCoreConnected || (app.isReadOnlyCheck && action == .inspect)),
-              !busyIDs.contains(app.id) else {
+        guard app.isCoreConnected, !busyIDs.contains(app.id) else {
             completion?(false)
             return
         }
         busyIDs.insert(app.id)
         let moduleID = app.coreID
         let bundleID = app.coreBundleID
-        let variant = app.id == "xhs" ? xhsMode : 0
+        let variant = app.id == "xhs" ? xhsMode : (app.id == "instagram" ? igStyle : 0)
         DispatchQueue.global(qos: .userInitiated).async {
-            let ctx = ISBContext(forModuleID: moduleID, bundleID: bundleID, variant: variant)
+            let ctx = ISBContext(forModuleID: moduleID, bundleID: bundleID,
+                                 variant: variant, account: account)
             let result = ISBModuleRegistry.perform(action.isb, moduleID: moduleID, context: ctx)
             let outcome = OperationOutcome(ok: result.ok, message: result.message, date: Date())
             let logText = result.log
             let enabledInfo = (result.info["enabled"] as? NSNumber)?.boolValue
+            let infoDict = result.info as? [String: Any] ?? [:]
             // 小红书 inspect 实测：记录为已开启但配置已被服务端同步写回。
             let rewrittenInfo = (result.info["rewritten"] as? NSNumber)?.boolValue ?? false
             DispatchQueue.main.async {
                 self.outcomes[app.id] = outcome
                 self.logs[app.id] = logText
+                if !infoDict.isEmpty { self.moduleInfo[app.id] = infoDict }
                 if result.ok {
                     // 操作成功即证明沙盒可达；失败原因多样（配置缺失等），不据此判未连接。
                     self.sandboxState = .connected
@@ -146,20 +154,21 @@ final class GlassStore: ObservableObject {
         }
     }
 
-    /// 检查当前状态（只读）。
-    func inspect(_ app: GlassApp) {
-        run(app, action: .inspect)
+    /// 检查当前状态（只读）。Instagram 可指定账号，nil 时核心选第一个可操作账号。
+    func inspect(_ app: GlassApp, account: String? = nil) {
+        run(app, action: .inspect, account: account)
     }
 
     /// 开关：开 → enable（备份+锁定）；关 → restore（还原+解锁），
     /// restore 失败且核心支持 disable 时再 disable 兜底。
-    func setToggle(_ app: GlassApp, on: Bool, completion: ((Bool) -> Void)? = nil) {
+    func setToggle(_ app: GlassApp, on: Bool, account: String? = nil,
+                   completion: ((Bool) -> Void)? = nil) {
         guard app.isCoreConnected, !busyIDs.contains(app.id) else {
             completion?(false)
             return
         }
         if on {
-            run(app, action: .enable) { [weak self] ok in
+            run(app, action: .enable, account: account) { [weak self] ok in
                 if ok {
                     self?.setState(app.id, .on)
                     UserDefaults.standard.set(true, forKey: "ZBEnabled_\(app.coreID)")
@@ -168,7 +177,7 @@ final class GlassStore: ObservableObject {
             }
             return
         }
-        run(app, action: .restore) { [weak self] ok in
+        run(app, action: .restore, account: account) { [weak self] ok in
             guard let self else { completion?(ok); return }
             if ok {
                 self.setState(app.id, .off)
@@ -177,7 +186,7 @@ final class GlassStore: ObservableObject {
                 return
             }
             if ISBModuleRegistry.supportsDisable(app.coreID) {
-                self.run(app, action: .disable) { [weak self] ok2 in
+                self.run(app, action: .disable, account: account) { [weak self] ok2 in
                     if ok2 {
                         self?.setState(app.id, .off)
                         UserDefaults.standard.set(false, forKey: "ZBEnabled_\(app.coreID)")
@@ -266,6 +275,7 @@ final class GlassStore: ObservableObject {
         "wechat": "WeChat", "qq": "QQ", "wecom": "WeCom", "x": "X",
         "jd": "JD", "weibo": "WBDuoGlass", "taobao": "Taobao",
         "dianping": "DP", "xhs": "XHS", "tiktok": "TikTok",
+        "facebook": "Facebook", "instagram": "Instagram", "youtube": "YouTube",
     ]
 
     func refreshBackups() {

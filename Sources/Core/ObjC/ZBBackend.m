@@ -185,9 +185,9 @@ void ZBDebugLog(NSString *fmt, ...) {
     NSString *detail;
     if (mismatch) {
         if (wildcard) {
-            detail = [NSString stringWithFormat:@"签名写入的是通配符标识 %@，与安装 Bundle ID %@ 不同。SideStore / LCSign 重签时较常见，通常不影响 hotd0g；是否可用以 VoiceShortcuts 与当前利用链检测结果为准，无需因此修改 Bundle ID。", sigLabel, installed];
+            detail = [NSString stringWithFormat:@"签名写入的是通配符标识 %@，与安装 Bundle ID %@ 不同。SideStore / LCSign 重签时较常见；若能正常使用则无需处理。若使用共享证书导致无法使用 hotd0g（检测显示未连接或失败），可把安装 Bundle ID 改为证书对应的包名后重新签名安装；改包名会更换 App 容器，本机旧备份可能不可见。", sigLabel, installed];
         } else {
-            detail = [NSString stringWithFormat:@"签名写入的标识为 %@（包名 %@），与当前安装 Bundle ID %@ 不同。SideStore / LCSign 使用原证书固定包名重签时很常见，实测不影响 hotd0g；是否可用以 VoiceShortcuts 与当前利用链检测结果为准，无需修改 Bundle ID（改包名会更换 App 容器，导致本机备份丢失）。", sigLabel, sigBundle, installed];
+            detail = [NSString stringWithFormat:@"签名写入的标识为 %@（包名 %@），与当前安装 Bundle ID %@ 不同。SideStore / LCSign 使用原证书固定包名重签时很常见；若能正常使用则无需处理。若使用共享证书导致无法使用 hotd0g，可把安装 Bundle ID 改为证书对应的包名（%@）后重新签名安装；改包名会更换 App 容器，本机旧备份可能不可见。", sigLabel, sigBundle, installed, sigBundle];
         }
     } else if (sigBundle.length) {
         detail = [NSString stringWithFormat:@"签名标识 %@ 与安装 Bundle ID %@ 一致。", sigLabel, installed];

@@ -15,11 +15,13 @@
 
 + (instancetype)contextForModuleID:(NSString *)moduleID
                           bundleID:(NSString *)bundleID
-                           variant:(NSInteger)variant {
+                           variant:(NSInteger)variant
+                           account:(NSString *)account {
     ISBContext *ctx = [ISBContext new];
     ctx->_moduleID = [moduleID copy];
     ctx->_bundleID = [bundleID copy];
     ctx->_variant = variant;
+    ctx->_account = [account copy];
     ctx->_log = [NSMutableString string];
     return ctx;
 }
@@ -27,6 +29,7 @@
 @synthesize moduleID = _moduleID;
 @synthesize bundleID = _bundleID;
 @synthesize variant = _variant;
+@synthesize account = _account;
 @synthesize log = _log;
 
 - (NSString *)backupDir {

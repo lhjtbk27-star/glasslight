@@ -87,21 +87,50 @@
                 return [ZBXHSStore inspectWithLog:log];
             }];
 
-        // TikTok：enable 带变体（0=全开 / 1=仅底栏），但当前版本暂不生效，enable 直接拒绝且不写任何文件；
-        // disable 与 restore 都走 restore（与原 switch 一致）。
-        [ISBModuleRegistry registerModuleID:@"tiktok" bundleIDs:@[@"com.zhiliaoapp.musically"] supportsDisable:NO
+        // TikTok：同一事务同步 groupData / persistDataKey 与 chunk / __metadata；
+        // 支持「关闭但不还原」（无基线时写 false），还原按首次基线逐键恢复。
+        [ISBModuleRegistry registerModuleID:@"tiktok" bundleIDs:@[@"com.zhiliaoapp.musically"] supportsDisable:YES
             handler:^ISBResult *(ISBAction action, ISBContext *ctx) {
                 NSMutableString *log = ctx.log;
                 switch (action) {
                     case ISBActionInspect: return [ZBTikTokStore inspectWithLog:log];
-                    case ISBActionEnable:
-                        return ISBRes(NO, @"TikTok 液态玻璃暂不生效，本次未写入任何文件",
-                                      @"已跳过 TikTok 写入（当前版本暂不生效）", @{@"enabled": @NO});
-                    case ISBActionDisable:
+                    case ISBActionEnable:  return [ZBTikTokStore setEnabled:YES log:log];
+                    case ISBActionDisable: return [ZBTikTokStore setEnabled:NO log:log];
                     case ISBActionRestore: return [ZBTikTokStore restoreLog:log];
                 }
                 return [ZBTikTokStore inspectWithLog:log];
             }];
+
+        // Facebook：只合并 mc_overrides.json 中组 80843 的参数 0、139。
+        [ISBModuleRegistry registerModuleID:@"facebook" bundleIDs:@[@"com.facebook.Facebook"] supportsDisable:YES
+            handler:^ISBResult *(ISBAction action, ISBContext *ctx) {
+                NSMutableString *log = ctx.log;
+                switch (action) {
+                    case ISBActionInspect: return [ZBFacebookStore inspectWithLog:log];
+                    case ISBActionEnable:  return [ZBFacebookStore setEnabled:YES log:log];
+                    case ISBActionDisable: return [ZBFacebookStore setEnabled:NO log:log];
+                    case ISBActionRestore: return [ZBFacebookStore restoreLog:log];
+                }
+                return [ZBFacebookStore inspectWithLog:log];
+            }];
+
+        // Instagram：按账号写入本地底栏覆盖；variant 0 = 系统原生样式 2（默认），1 = Instagram 样式 1。
+        [ISBModuleRegistry registerModuleID:@"instagram" bundleIDs:@[@"com.burbn.instagram"] supportsDisable:YES
+            handler:^ISBResult *(ISBAction action, ISBContext *ctx) {
+                NSMutableString *log = ctx.log;
+                long long style = ctx.variant == 1 ? 1 : 2;
+                switch (action) {
+                    case ISBActionInspect: return [ZBInstagramStore inspectLog:log account:ctx.account];
+                    case ISBActionEnable:  return [ZBInstagramStore setEnabled:YES style:style account:ctx.account log:log];
+                    case ISBActionDisable: return [ZBInstagramStore setEnabled:NO style:0 account:ctx.account log:log];
+                    case ISBActionRestore: return [ZBInstagramStore restoreLog:log account:ctx.account];
+                }
+                return [ZBInstagramStore inspectLog:log account:ctx.account];
+            }];
+
+        // YouTube：改写 ColdConfig 的 enableLiquidGlassEffect / liquidGlassEffectStyle 实验标志；
+        // 支持「关闭但不还原」，还原按首次基线恢复标志值并保留其他最新配置。
+        ISB_REGISTER_STD(@"youtube", @"com.google.ios.youtube", ZBYouTubeStore);
     }
 }
 

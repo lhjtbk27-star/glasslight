@@ -43,7 +43,7 @@ NSString *ZBJoinLog(NSArray<NSString *> *lines);
 /// 在 get-task-allow 环境下读取自身签名里的 App Group 列表。
 - (NSArray<NSString *> *)entitledAppGroups;
 /// 签名身份诊断：对比签名写入的 application-identifier / signing identifier 与安装 Bundle ID。
-/// 仅作信息展示：SideStore / LCSign 重签后两者常不同，实测不影响 hotd0g，不据此判定失败。
+/// 仅作信息展示，不据此判定失败：若使用共享证书导致 hotd0g 不可用，可改为证书对应的 Bundle ID（改包名会更换容器）。
 - (NSDictionary<NSString *, id> *)signatureIdentityStatus;
 /// 选出一个可用 App Group（可能为 nil）。
 - (nullable NSString *)resolvedAppGroup;

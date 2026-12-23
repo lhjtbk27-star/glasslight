@@ -125,12 +125,48 @@ int64_t ZBCloudDriveGrant(NSString *path);
 + (void)unlockLegacyLocks;
 @end
 
-#pragma mark - TikTok（com.zhiliaoapp.musically，48.2.0）
+#pragma mark - TikTok（com.zhiliaoapp.musically，48.3.0）
 
 @interface ZBTikTokStore : NSObject
-/// 只读检查 TikTok 容器中的液态玻璃配置（不写目标文件、不复制样本/报告）。
+/// 只读检查 TikTok 启动快照、Libra groupData 与辅助缓存状态（不写目标文件）。
 + (ZBResult *)inspectWithLog:(NSMutableString *)log;
-/// 还原旧版本留下的 TikTok 原始配置备份。
+/// 同步启用/关闭：同一个 SQLite 事务内更新 groupData、persistDataKey 与 chunk/元数据。
++ (ZBResult *)setEnabled:(BOOL)enabled log:(NSMutableString *)log;
+/// 按首次基线恢复两个玻璃开关；没有新基线时回退清理旧版遗留备份。
++ (ZBResult *)restoreLog:(NSMutableString *)log;
+@end
+
+#pragma mark - Facebook（com.facebook.Facebook，591.0.0 共享配置）
+
+@interface ZBFacebookStore : NSObject
+/// 只读检查 Facebook 共享 AppGroup 内的本地覆盖状态。
++ (ZBResult *)inspectWithLog:(NSMutableString *)log;
+/// 只合并 mobileconfig/mc_overrides.json 组 80843 的参数 0、139。
++ (ZBResult *)setEnabled:(BOOL)enabled log:(NSMutableString *)log;
+/// 恢复首次操作前的两项底栏覆盖，保留其他灰度当前值。
++ (ZBResult *)restoreLog:(NSMutableString *)log;
+@end
+
+#pragma mark - Instagram（com.burbn.instagram，459.1.0）
+
+@interface ZBInstagramStore : NSObject
+/// 只读检查 Instagram 共享容器内已登录账号的配置；account 为空时默认选择首个可读账号。
++ (ZBResult *)inspectLog:(NSMutableString *)log account:(nullable NSString *)account;
+/// 按账号写入本地底栏覆盖：style 2 = 系统原生（默认），1 = Instagram 自制；关闭写 0。
++ (ZBResult *)setEnabled:(BOOL)enabled style:(long long)style account:(nullable NSString *)account
+                      log:(NSMutableString *)log;
+/// 恢复指定账号首次操作前的本地覆盖；account 为空时选择首个可读账号。
++ (ZBResult *)restoreLog:(NSMutableString *)log account:(nullable NSString *)account;
+@end
+
+#pragma mark - YouTube（com.google.ios.youtube，21.51.1 冷配置实验标志）
+
+@interface ZBYouTubeStore : NSObject
+/// 只读检查 [coldConfigGroup]data 中实验标志 0x2ba0165 / 0x2ba0166 的状态。
++ (ZBResult *)inspectWithLog:(NSMutableString *)log;
+/// enabled=YES 写入 enable=true、style=2（clear）；NO 写入 enable=false、style=0。
++ (ZBResult *)setEnabled:(BOOL)enabled log:(NSMutableString *)log;
+/// 还原首次操作前的实验标志值（保留服务器后续更新的其他配置）；无当前文件时回退备份归档。
 + (ZBResult *)restoreLog:(NSMutableString *)log;
 @end
 

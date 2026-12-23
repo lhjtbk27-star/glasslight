@@ -1,17 +1,29 @@
 //
 //  ZBTikTokStore.m
-//  直板也要玻璃 —— TikTok 液态玻璃（com.zhiliaoapp.musically，按 48.2.0 MusicallyCore 字符串与反汇编整理）
+//  直板也要玻璃 —— TikTok 液态玻璃（com.zhiliaoapp.musically）
 //
-//  当前版本只读：inspect 仅扫描容器内配置并写入操作日志，不写目标文件，也不向本 App
-//  复制样本或报告。旧版本留下的原始配置备份仍可通过 restore 还原。
+//  写入模型移植自 GlassAssistant 2.0.0 / 2.1.0（ssdsl0126，GPL-3.0-or-later，基于 WCDuoGlass）
+//  的 Sources/TikTokGlassStore.swift：
+//    * 同一个 SQLite 事务内同步 groupData、persistDataKey 与 settings 三条记录；
+//    * 同步 Documents/infra-filestorage/ab_chunk/regular 下的 chunk 与 __metadata；
+//    * 归档支持 bplist00 与 ttzip 01 + Zstandard 双封装，仅改两个玻璃布尔键；
+//    * 首次基线 + 每次事务备份，失败回滚并校验。
+//  旧版本遗留的 Backups/TikTok/*.orig 备份仍可在没有新基线时用于还原清理。
 //
 
 #import "ZBStores.h"
 #import "ZBBackend.h"
-#import <sys/stat.h>
+#import "TikTokCodec.h"
 #import <sqlite3.h>
+#import <sys/stat.h>
+#import <unistd.h>
 
 static NSString *const kTTBundle = @"com.zhiliaoapp.musically";
+static NSString *const kTTDBRel = @"Library/AWEStorage/UnifyStorage.sqlite";
+static NSString *const kTTGroupKey = @"com.aweme.TTKLibraCommonManager.groupData";
+static NSString *const kTTStartupKey = @"com.aweme.abtestManager.persistDataKey";
+static NSString *const kTTChunkName = @"com.aweme.TTKLibraCommonManager.groupData.chunk";
+static NSString *const kTTCacheRel = @"Documents/infra-filestorage/ab_chunk/regular/";
 static NSString *const kTTBackupName = @"TikTok";
 static NSString *const kTTABDomain = @"com.aweme.AWEStorage.foundation";
 static NSString *const kTTRowKeyPersist = @"com.aweme.abtestManager.persistDataKey";
@@ -21,255 +33,908 @@ static NSString *const kTTLibraChunkRel = @"Documents/infra-filestorage/ab_chunk
 static NSString *const kTTLibraMetaRel = @"Documents/infra-filestorage/ab_chunk/regular/__metadata";
 #define TT_SQLITE_TRANSIENT ((sqlite3_destructor_type)-1)
 
-static NSArray<NSString *> *TTMarkers(void) {
-    return @[@"ttk_tabbar_liquid_glass", @"tux_liquid_glass", @"liquid_glass_tabbar",
-             @"uses_liquid_glass_tabbar", @"is_liquid_glass_tab_bar_allowed", @"ttk_tabbar_"];
+typedef NS_ENUM(NSInteger, TTCacheMode) {
+    TTCacheModeIndexed = 0,
+    TTCacheModeCleared,
+    TTCacheModeInconsistent
+};
+
+typedef NS_ENUM(NSInteger, TTOperation) {
+    TTOperationSetEnabled = 0,
+    TTOperationRestore
+};
+
+static NSError *TTError(NSString *message) {
+    return [NSError errorWithDomain:@"TikTokGlass" code:1
+                           userInfo:@{NSLocalizedDescriptionKey: message ?: @"TikTok 操作失败"}];
 }
 
-#pragma mark - 只读查找
-
-/// 递归收集字典中所有命中键（key 名包含 liquid_glass 的键及其路径）。
-static void TTCollectGlassKeys(id obj, NSString *path, NSMutableArray<NSString *> *out, NSUInteger depth) {
-    if (depth > 8 || out.count > 400) return;
-    if ([obj isKindOfClass:NSDictionary.class]) {
-        NSDictionary *d = (NSDictionary *)obj;
-        for (id k in d) {
-            if (![k isKindOfClass:NSString.class]) continue;
-            NSString *ks = (NSString *)k;
-            NSString *sub = path.length ? [NSString stringWithFormat:@"%@.%@", path, ks] : ks;
-            if ([ks.lowercaseString containsString:@"liquid_glass"] || [ks.lowercaseString containsString:@"liquidglass"]) {
-                id v = d[k];
-                if ([v isKindOfClass:NSNumber.class] || [v isKindOfClass:NSString.class]) {
-                    [out addObject:[NSString stringWithFormat:@"%@=%@", sub, v]];
-                } else {
-                    [out addObject:[NSString stringWithFormat:@"%@=<%@>", sub, NSStringFromClass([v class])]];
-                }
-                if (out.count > 400) return;
-            }
-            id v = d[k];
-            if ([v isKindOfClass:NSDictionary.class] || [v isKindOfClass:NSArray.class]) {
-                TTCollectGlassKeys(v, sub, out, depth + 1);
-            }
-        }
-    } else if ([obj isKindOfClass:NSArray.class]) {
-        NSArray *a = (NSArray *)obj;
-        NSUInteger i = 0;
-        for (id v in a) {
-            if (i >= 50) break;
-            if ([v isKindOfClass:NSDictionary.class] || [v isKindOfClass:NSArray.class]) {
-                TTCollectGlassKeys(v, [NSString stringWithFormat:@"%@[%lu]", path, (unsigned long)i], out, depth + 1);
-            }
-            i++;
-        }
-    }
-}
-
-static BOOL TTDataContainsAny(NSData *data, NSArray<NSData *> *markers) {
-    if (!data.length) return NO;
-    for (NSData *m in markers) {
-        if ([data rangeOfData:m options:0 range:NSMakeRange(0, data.length)].location != NSNotFound) return YES;
-    }
+static BOOL TTSetError(NSError **error, NSString *message) {
+    if (error) *error = TTError(message);
     return NO;
 }
 
-static NSData *TTMarkerData(NSString *s) { return [s dataUsingEncoding:NSUTF8StringEncoding]; }
+#pragma mark - 记录
 
-/// 按扩展名/魔数解析 plist 或 JSON，返回容器对象（失败返回 nil，类型通过 kindOut 给出）。
-static id TTParseConfig(NSData *data, NSString *ext, NSString **kindOut) {
-    if (!data.length) return nil;
-    const uint8_t *b = data.bytes;
-    BOOL looksPlist = (data.length >= 6 && memcmp(b, "bplist", 6) == 0);
-    BOOL looksXML = (data.length >= 5 && memcmp(b, "<?xml", 5) == 0);
-    if (looksPlist || looksXML || [ext isEqualToString:@"plist"]) {
-        NSError *err = nil;
-        id obj = [NSPropertyListSerialization propertyListWithData:data
-                                                           options:0
-                                                            format:NULL error:&err];
-        if (obj && ([obj isKindOfClass:NSDictionary.class] || [obj isKindOfClass:NSArray.class])) {
-            if (kindOut) *kindOut = looksPlist ? @"bplist" : @"plist";
-            return obj;
-        }
-        if (looksPlist || looksXML) return nil;
+@interface TTRecord : NSObject
+@property (nonatomic) long long storageType;
+@property (nonatomic, strong, nullable) NSData *data;
++ (instancetype)recordWithType:(long long)type data:(nullable NSData *)data;
+@end
+
+@implementation TTRecord
++ (instancetype)recordWithType:(long long)type data:(NSData *)data {
+    TTRecord *r = [TTRecord new];
+    r.storageType = type;
+    r.data = data;
+    return r;
+}
+- (BOOL)isEqual:(id)object {
+    if (![object isKindOfClass:TTRecord.class]) return NO;
+    TTRecord *o = (TTRecord *)object;
+    if (_storageType != o.storageType) return NO;
+    if (_data == o.data) return YES;
+    return _data && [_data isEqualToData:o.data];
+}
+@end
+
+#pragma mark - SQLite
+
+@interface TTDatabase : NSObject {
+    sqlite3 *_handle;
+}
+- (nullable instancetype)initWithPath:(NSString *)path write:(BOOL)write error:(NSError **)error;
+- (BOOL)exec:(NSString *)sql error:(NSError **)error;
+- (nullable TTRecord *)recordForKey:(NSString *)key allowsPlaceholder:(BOOL)allowsPlaceholder error:(NSError **)error;
+- (nullable NSData *)readStartupWithError:(NSError **)error;
+- (nullable NSData *)readSettingsWithError:(NSError **)error;
+- (BOOL)updateData:(NSData *)data key:(NSString *)key error:(NSError **)error;
+- (BOOL)backupToURL:(NSURL *)url error:(NSError **)error;
+@end
+
+@implementation TTDatabase
+
+- (instancetype)initWithPath:(NSString *)path write:(BOOL)write error:(NSError **)error {
+    if (!(self = [super init])) return nil;
+    int status = sqlite3_open_v2(path.fileSystemRepresentation, &_handle,
+                                 write ? SQLITE_OPEN_READWRITE : SQLITE_OPEN_READONLY, NULL);
+    if (status != SQLITE_OK) {
+        NSString *text = _handle ? [NSString stringWithUTF8String:sqlite3_errmsg(_handle)] : @"无法打开数据库";
+        if (_handle) sqlite3_close(_handle);
+        _handle = NULL;
+        if (error) *error = TTError([@"TikTok 数据库操作失败：" stringByAppendingString:text ?: @"未知错误"]);
+        return nil;
     }
-    id js = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-    if ([js isKindOfClass:NSDictionary.class] || [js isKindOfClass:NSArray.class]) {
-        if (kindOut) *kindOut = @"json";
-        return js;
-    }
-    return nil;
+    sqlite3_busy_timeout(_handle, 1500);
+    return self;
 }
 
-static BOOL TTFileIsRegular(NSString *path, unsigned long long *sizeOut) {
-    struct stat st;
-    if (lstat(path.fileSystemRepresentation, &st) != 0) return NO;
-    if ((st.st_mode & S_IFMT) != S_IFREG) return NO;
-    if (sizeOut) *sizeOut = (unsigned long long)st.st_size;
+- (void)dealloc {
+    if (_handle) sqlite3_close(_handle);
+}
+
+- (NSError *)failure {
+    NSString *text = _handle ? [NSString stringWithUTF8String:sqlite3_errmsg(_handle)] : @"数据库已关闭";
+    return TTError([@"TikTok 数据库操作失败：" stringByAppendingString:text ?: @"未知错误"]);
+}
+
+- (BOOL)exec:(NSString *)sql error:(NSError **)error {
+    if (sqlite3_exec(_handle, sql.UTF8String, NULL, NULL, NULL) != SQLITE_OK) {
+        if (error) *error = [self failure];
+        return NO;
+    }
     return YES;
 }
+
+- (TTRecord *)recordForKey:(NSString *)key allowsPlaceholder:(BOOL)allowsPlaceholder error:(NSError **)error {
+    sqlite3_stmt *stmt = NULL;
+    NSString *sql = @"SELECT TYPE,DATA FROM UNIFYTABLE WHERE DOMAIN='com.aweme.AWEStorage.foundation' AND KEY=?";
+    if (sqlite3_prepare_v2(_handle, sql.UTF8String, -1, &stmt, NULL) != SQLITE_OK) {
+        if (error) *error = [self failure];
+        return nil;
+    }
+    if (sqlite3_bind_text(stmt, 1, key.UTF8String, -1, TT_SQLITE_TRANSIENT) != SQLITE_OK) {
+        sqlite3_finalize(stmt);
+        if (error) *error = [self failure];
+        return nil;
+    }
+    int status = sqlite3_step(stmt);
+    if (status == SQLITE_DONE) {
+        sqlite3_finalize(stmt);
+        if (error) {
+            *error = TTError([NSString stringWithFormat:@"TikTok 配置记录不存在（%@），请先启动 TikTok 一次并完全退出。", key]);
+        }
+        return nil;
+    }
+    if (status != SQLITE_ROW) {
+        sqlite3_finalize(stmt);
+        if (error) *error = [self failure];
+        return nil;
+    }
+    if (sqlite3_column_type(stmt, 0) != SQLITE_INTEGER) {
+        sqlite3_finalize(stmt);
+        if (error) *error = TTError([NSString stringWithFormat:@"TikTok 配置记录 TYPE 类型异常（%@），未修改。", key]);
+        return nil;
+    }
+    long long storageType = sqlite3_column_int64(stmt, 0);
+    int columnType = sqlite3_column_type(stmt, 1);
+    NSData *data = nil;
+    if (allowsPlaceholder && storageType == 0 && columnType == SQLITE_NULL) {
+        // TikTok 可将 Libra 缓存迁移到 chunk，留下 TYPE=0、DATA=NULL 的占位记录。
+        data = nil;
+    } else if (columnType != SQLITE_BLOB) {
+        sqlite3_finalize(stmt);
+        if (error) {
+            *error = TTError([NSString stringWithFormat:@"TikTok 配置记录 DATA 类型异常（%@，TYPE=%lld，SQLite 类型=%d），未修改。",
+                              key, storageType, columnType]);
+        }
+        return nil;
+    } else {
+        int count = sqlite3_column_bytes(stmt, 1);
+        const void *bytes = sqlite3_column_blob(stmt, 1);
+        if (count <= 0 || count > 64 * 1024 * 1024 || !bytes) {
+            sqlite3_finalize(stmt);
+            if (error) *error = TTError([NSString stringWithFormat:@"TikTok 配置记录为空或过大（%@），未修改。", key]);
+            return nil;
+        }
+        data = [NSData dataWithBytes:bytes length:(NSUInteger)count];
+    }
+    int next = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    if (next == SQLITE_ROW) {
+        if (error) *error = TTError([NSString stringWithFormat:@"TikTok 配置记录不唯一（%@），已停止操作。", key]);
+        return nil;
+    }
+    if (next != SQLITE_DONE) {
+        if (error) *error = [self failure];
+        return nil;
+    }
+    return [TTRecord recordWithType:storageType data:data];
+}
+
+- (NSData *)readStartupWithError:(NSError **)error {
+    TTRecord *record = [self recordForKey:kTTStartupKey allowsPlaceholder:NO error:error];
+    if (!record) return nil;
+    if (!record.data.length) {
+        if (error) *error = TTError(@"TikTok 启动快照记录为空，未修改。");
+        return nil;
+    }
+    return record.data;
+}
+
+- (NSData *)readSettingsWithError:(NSError **)error {
+    TTRecord *record = [self recordForKey:kTTRowKeySettings allowsPlaceholder:NO error:error];
+    if (!record) return nil;
+    if (!record.data.length) {
+        if (error) *error = TTError(@"TikTok 设置缓存记录为空，未修改。");
+        return nil;
+    }
+    return record.data;
+}
+
+- (BOOL)updateData:(NSData *)data key:(NSString *)key error:(NSError **)error {
+    sqlite3_stmt *stmt = NULL;
+    NSString *sql = @"UPDATE UNIFYTABLE SET DATA=?1 WHERE DOMAIN='com.aweme.AWEStorage.foundation' AND KEY=?2";
+    if (sqlite3_prepare_v2(_handle, sql.UTF8String, -1, &stmt, NULL) != SQLITE_OK) {
+        if (error) *error = [self failure];
+        return NO;
+    }
+    int rc = sqlite3_bind_blob(stmt, 1, data.bytes, (int)data.length, TT_SQLITE_TRANSIENT);
+    if (rc == SQLITE_OK) rc = sqlite3_bind_text(stmt, 2, key.UTF8String, -1, TT_SQLITE_TRANSIENT);
+    if (rc != SQLITE_OK || sqlite3_step(stmt) != SQLITE_DONE || sqlite3_changes(_handle) != 1) {
+        sqlite3_finalize(stmt);
+        if (error) *error = [self failure];
+        return NO;
+    }
+    sqlite3_finalize(stmt);
+    return YES;
+}
+
+- (BOOL)backupToURL:(NSURL *)url error:(NSError **)error {
+    sqlite3 *destination = NULL;
+    int rc = sqlite3_open_v2(url.path.fileSystemRepresentation, &destination,
+                             SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL);
+    if (rc != SQLITE_OK) {
+        if (destination) sqlite3_close(destination);
+        if (error) *error = TTError(@"无法保存 TikTok 数据库备份。");
+        return NO;
+    }
+    sqlite3_backup *backup = sqlite3_backup_init(destination, "main", _handle, "main");
+    if (!backup) {
+        sqlite3_close(destination);
+        if (error) *error = TTError(@"无法初始化 TikTok 数据库备份。");
+        return NO;
+    }
+    int step = sqlite3_backup_step(backup, -1);
+    int finish = sqlite3_backup_finish(backup);
+    sqlite3_close(destination);
+    if (step != SQLITE_DONE || finish != SQLITE_OK) {
+        if (error) *error = TTError(@"TikTok 数据库备份未完成，未修改文件。");
+        return NO;
+    }
+    return YES;
+}
+
+@end
 
 #pragma mark - Store
 
 @implementation ZBTikTokStore
 
-+ (void)grantSubpaths:(NSString *)container backend:(ZBBackend *)be {
-    [be grantAccess:container];
-    for (NSString *rel in @[@"Documents", @"Library", @"Library/Preferences", @"Library/Caches", @"Library/Application Support",
-                            @"Library/AWEStorage", @"Library/AWEDataLayer", @"Library/PIAMMKV", @"Library/TTMStrategyPlatform", @"tmp"]) {
-        [be grantAccess:[container stringByAppendingPathComponent:rel]];
+#pragma mark 路径安全
+
++ (nullable NSString *)normalizedContainer:(NSString *)container error:(NSError **)error {
+    if (![container isKindOfClass:NSString.class] || !container.length) {
+        TTSetError(error, @"TikTok 数据目录为空。");
+        return nil;
     }
+    if ([container rangeOfString:@"\0"].location != NSNotFound ||
+        [[container componentsSeparatedByString:@"/"] containsObject:@".."]) {
+        TTSetError(error, @"TikTok 路径含非法跳转。");
+        return nil;
+    }
+    NSString *root = [container stringByStandardizingPath];
+    if ([root hasPrefix:@"/private/var/"]) root = [root substringFromIndex:8];
+    NSString *own = [[NSHomeDirectory() stringByStandardizingPath] copy];
+    if ([own hasPrefix:@"/private/var/"]) own = [own substringFromIndex:8];
+    if ([root isEqualToString:own]) {
+        TTSetError(error, @"已拒绝玻璃助手自身目录。");
+        return nil;
+    }
+    NSString *prefix = @"/var/mobile/Containers/Data/Application/";
+    if (![root hasPrefix:prefix] ||
+        ![NSUUID.alloc initWithUUIDString:[root substringFromIndex:prefix.length]]) {
+        TTSetError(error, @"TikTok 数据目录不合法。");
+        return nil;
+    }
+    return root;
 }
 
-/// 只读扫描容器：返回匹配文件数组（每项：rel/size/kind/keys），不写任何文件。
-+ (NSArray<NSDictionary *> *)scanContainer:(NSString *)container log:(NSMutableString *)log {
-    ZBBackend *be = [ZBBackend shared];
-    [self grantSubpaths:container backend:be];
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSMutableArray<NSDictionary *> *results = [NSMutableArray array];
-    NSMutableString *report = [NSMutableString string];
-    [report appendFormat:@"TikTok 扫描 %@\ncontainer=%@\n", ZBTimestamp(), container];
-
-    NSArray *rootItems = [fm contentsOfDirectoryAtPath:container error:nil];
-    [report appendFormat:@"root: %@\n", [[rootItems sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "]];
-    NSArray *libItems = [fm contentsOfDirectoryAtPath:[container stringByAppendingPathComponent:@"Library"] error:nil];
-    [report appendFormat:@"Library: %@\n", [[libItems sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "]];
-
-    // 1) Library/Preferences：逐个解析，找玻璃键
-    NSString *prefsDir = [container stringByAppendingPathComponent:@"Library/Preferences"];
-    NSArray *prefFiles = [fm contentsOfDirectoryAtPath:prefsDir error:nil];
-    [report appendFormat:@"Preferences files: %@\n", [[prefFiles sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "]];
-    for (NSString *name in prefFiles) {
-        if (![name hasSuffix:@".plist"]) continue;
-        NSString *path = [prefsDir stringByAppendingPathComponent:name];
-        unsigned long long sz = 0;
-        if (!TTFileIsRegular(path, &sz) || sz > 8 * 1024 * 1024) continue;
-        NSData *data = ZBReadData(path, nil);
-        NSString *kind = nil;
-        id obj = TTParseConfig(data, @"plist", &kind);
-        if (!obj) { [report appendFormat:@"  %@: 解析失败 (%llu bytes)\n", name, sz]; continue; }
-        NSMutableArray<NSString *> *glass = [NSMutableArray array];
-        TTCollectGlassKeys(obj, @"", glass, 0);
-        NSDictionary *dict = [obj isKindOfClass:NSDictionary.class] ? (NSDictionary *)obj : @{};
-        NSArray *topKeys = [[dict allKeys] sortedArrayUsingSelector:@selector(compare:)];
-        [report appendFormat:@"  %@: kind=%@ keys=%lu size=%llu\n", name, kind ?: @"?", (unsigned long)topKeys.count, sz];
-        if (topKeys.count <= 400) [report appendFormat:@"    top: %@\n", [topKeys componentsJoinedByString:@", "]];
-        else [report appendFormat:@"    top(first400): %@ ...\n", [[topKeys subarrayWithRange:NSMakeRange(0, 400)] componentsJoinedByString:@", "]];
-        if ([name isEqualToString:@"com.zhiliaoapp.musically.plist"]) {
-            id hy = dict[@"__hybrid.swift.abtest.storage.key__"];
-            if ([hy isKindOfClass:NSData.class]) {
-                NSData *hd = (NSData *)hy;
-                BOOL contains = TTDataContainsAny(hd, @[TTMarkerData(@"liquid_glass")]);
-                [report appendFormat:@"    hybridAB.storage: %lu bytes, contains liquid_glass=%d\n", (unsigned long)hd.length, contains];
-            }
+/// 检查 root 下相对路径的每一级：目录为 S_IFDIR，末级（非 directory 时）为普通文件；拒绝符号链接。
++ (nullable NSString *)safePathUnderRoot:(NSString *)root relative:(NSString *)relative
+                                directory:(BOOL)directory allowMissing:(BOOL)allowMissing
+                                    error:(NSError **)error {
+    NSArray<NSString *> *parts = [relative componentsSeparatedByString:@"/"];
+    if ([parts containsObject:@".."] || [parts containsObject:@"."] || [parts containsObject:@""]) {
+        TTSetError(error, @"TikTok 文件路径无效。");
+        return nil;
+    }
+    NSString *cursor = root;
+    NSInteger lastIndex = (NSInteger)parts.count;
+    for (NSInteger index = 0; index <= lastIndex; index++) {
+        NSString *part = index == 0 ? @"" : parts[(NSUInteger)(index - 1)];
+        if (part.length) cursor = [cursor stringByAppendingPathComponent:part];
+        struct stat info;
+        if (lstat(cursor.fileSystemRepresentation, &info) != 0) {
+            if (allowMissing && index == lastIndex && errno == ENOENT) return cursor;
+            if (error) *error = TTError([NSString stringWithFormat:@"TikTok 文件不存在或路径含符号链接：%@", cursor]);
+            return nil;
         }
-        if (glass.count) {
-            [report appendFormat:@"    glassKeys(%lu): %@\n", (unsigned long)glass.count, [[glass subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)40, glass.count))] componentsJoinedByString:@", "]];
-            NSDictionary *item = @{@"rel": [@"Library/Preferences" stringByAppendingPathComponent:name],
-                                   @"size": @(sz), @"kind": kind ?: @"plist", @"keys": glass};
-            [results addObject:item];
+        mode_t expected = (index == lastIndex && !directory) ? S_IFREG : S_IFDIR;
+        if ((info.st_mode & S_IFMT) != expected) {
+            if (error) *error = TTError([NSString stringWithFormat:@"TikTok 文件不存在或路径含符号链接：%@", cursor]);
+            return nil;
         }
     }
-
-    // 2) 遍历设置类文件
-    NSMutableArray<NSData *> *markers = [NSMutableArray array];
-    for (NSString *mk in TTMarkers()) [markers addObject:TTMarkerData(mk)];
-    NSSet *mediaExt = [NSSet setWithArray:@[@"jpg", @"jpeg", @"png", @"gif", @"webp", @"heic", @"mp4", @"mov", @"m4v", @"mp3", @"m4a", @"aac", @"caf", @"wav", @"ttf", @"otf", @"ttc", @"car", @"nib", @"metallib", @"zip", @"gz", @"7z", @"apk", @"ipa", @"pdf"]];
-    NSSet *skipDirs = [NSSet setWithArray:@[@"Gecko", @"WebKit", @"Snapshots", @"HTTPStorages", @"Cookies", @"SplashBoard",
-                                            @"Saved Application State", @"Heimdallr", @"IESWebViewMonitorX", @"alog", @"Jato", @"TTEGKHome", @"Minis", @"TouchPoint", @"Pitaya"]];
-    NSArray *roots = @[@"Documents", @"Library/Preferences", @"Library/Caches", @"Library/Application Support", @"Library/AWEStorage", @"Library/AWEDataLayer", @"Library/AWEResource", @"Library/PIAMMKV", @"Library/TTMStrategyPlatform", @"Library/ttnet_storage", @"Library/TTKImitatorDB", @"Library/passportStorage", @"Library/TTKDirectoryForBDUGSync"];
-    __block NSUInteger visited = 0, candidates = 0, scanned = 0;
-    __block unsigned long long scannedBytes = 0;
-    NSMutableSet<NSString *> *seenPaths = [NSMutableSet set];
-    for (NSDictionary *existing in results) {
-        NSString *rel = existing[@"rel"];
-        if (rel.length) [seenPaths addObject:rel];
-    }
-
-    for (NSString *rootRel in roots) {
-        NSString *root = [container stringByAppendingPathComponent:rootRel];
-        if (!ZBFileExists(root)) continue;
-        NSMutableArray<NSArray *> *stack = [NSMutableArray arrayWithObject:@[root, @0]];
-        while (stack.count && visited < 12000 && scannedBytes < 400ULL * 1024 * 1024) {
-            NSArray *top = stack.lastObject; [stack removeLastObject];
-            NSString *dir = top[0]; NSUInteger depth = [top[1] unsignedIntegerValue];
-            NSArray *items = [fm contentsOfDirectoryAtPath:dir error:nil];
-            if (!items) continue;
-            for (NSString *name in items) {
-                if (visited++ > 12000) break;
-                if ([name hasPrefix:@"."]) continue;
-                NSString *p = [dir stringByAppendingPathComponent:name];
-                unsigned long long sz = 0;
-                BOOL reg = TTFileIsRegular(p, &sz);
-                NSString *rel = [p substringFromIndex:container.length + 1];
-                if (!reg) {
-                    if (depth < 6 && ![skipDirs containsObject:name]) {
-                        [stack addObject:@[p, @(depth + 1)]];
-                    }
-                    continue;
-                }
-                if (sz < 8 || sz > 20 * 1024 * 1024) continue;
-                NSString *lower = name.lowercaseString;
-                NSString *ext = [lower pathExtension];
-                if ([mediaExt containsObject:ext]) continue;
-                BOOL nameHit = [lower containsString:@"setting"] || [lower containsString:@"config"] ||
-                               [lower containsString:@"abtest"] || [lower containsString:@"feature"] ||
-                               [lower containsString:@"experiment"] || [lower containsString:@"preference"] ||
-                               [lower containsString:@"liquid"] || [lower containsString:@"mmkv"] || [lower containsString:@"storage"];
-                NSSet *candExt = [NSSet setWithArray:@[@"plist", @"json", @"txt", @"dat", @"config", @"cfg", @"conf", @"kv", @"mmkv", @"xml", @"ini", @"storage", @"bin", @"cache", @"db", @"sqlite"]];
-                if (sz > 3 * 1024 * 1024 && ![candExt containsObject:ext] && !nameHit) continue;
-                if (candidates >= 2500) continue;
-                candidates++;
-                NSData *data = ZBReadData(p, nil);
-                if (!data.length) continue;
-                scanned++; scannedBytes += data.length;
-                BOOL hit = NO;
-                for (NSData *mk in markers) {
-                    if ([data rangeOfData:mk options:0 range:NSMakeRange(0, data.length)].location != NSNotFound) { hit = YES; break; }
-                }
-                if (!hit) continue;
-                if ([seenPaths containsObject:rel]) continue;
-                [seenPaths addObject:rel];
-                NSString *kind = nil;
-                id obj = TTParseConfig(data, ext, &kind);
-                NSMutableArray<NSString *> *glass = [NSMutableArray array];
-                if (obj) TTCollectGlassKeys(obj, @"", glass, 0);
-                [report appendFormat:@"MATCH %@ size=%llu kind=%@ parsed=%@ glassKeys=%lu\n", rel, sz, kind ?: @"?", obj ? @"yes" : @"no", (unsigned long)glass.count];
-                if (glass.count) [report appendFormat:@"    keys: %@\n", [[glass subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)30, glass.count))] componentsJoinedByString:@", "]];
-                NSDictionary *item = @{@"rel": rel, @"size": @(sz), @"kind": kind ?: @"binary", @"keys": glass};
-                [results addObject:item];
-            }
-        }
-    }
-    [report appendFormat:@"visited=%lu candidates=%lu scanned=%lu scannedBytes=%llu matches=%lu\n", (unsigned long)visited, (unsigned long)candidates, (unsigned long)scanned, scannedBytes, (unsigned long)results.count];
-    ZBDebugLog(@"TikTok scan: visited=%lu candidates=%lu scanned=%lu bytes=%llu matches=%lu", (unsigned long)visited, (unsigned long)candidates, (unsigned long)scanned, scannedBytes, (unsigned long)results.count);
-    [log appendString:report];
-    return results;
+    return cursor;
 }
+
++ (BOOL)checkAbsoluteTarget:(NSString *)target root:(NSString *)root error:(NSError **)error {
+    if (![target hasPrefix:[root stringByAppendingString:@"/"]]) {
+        TTSetError(error, @"TikTok 文件路径越界。");
+        return NO;
+    }
+    NSString *relative = [target substringFromIndex:root.length + 1];
+    return [self safePathUnderRoot:root relative:relative directory:NO allowMissing:NO error:error] != nil;
+}
+
++ (nullable NSData *)readFile:(NSString *)path maxSize:(NSUInteger)maxSize error:(NSError **)error {
+    int fd = open(path.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        if (error) *error = TTError([@"无法读取 TikTok 文件：" stringByAppendingString:path.lastPathComponent]);
+        return nil;
+    }
+    NSMutableData *data = [NSMutableData data];
+    uint8_t buffer[65536];
+    BOOL failed = NO;
+    for (;;) {
+        ssize_t n = read(fd, buffer, sizeof(buffer));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            failed = YES;
+            break;
+        }
+        if (n == 0) break;
+        if (data.length + (NSUInteger)n > maxSize) { failed = YES; break; }
+        [data appendBytes:buffer length:(NSUInteger)n];
+    }
+    close(fd);
+    if (failed || data.length == 0 || data.length > maxSize) {
+        if (error) *error = TTError(@"TikTok 文件为空、过大或读取失败。");
+        return nil;
+    }
+    return data;
+}
+
++ (BOOL)writeData:(NSData *)data toPath:(NSString *)path attributes:(NSDictionary *)attributes error:(NSError **)error {
+    if (![data writeToFile:path options:NSDataWritingAtomic error:error]) return NO;
+    NSMutableDictionary *keep = [NSMutableDictionary dictionary];
+    id perms = attributes[NSFilePosixPermissions];
+    keep[NSFilePosixPermissions] = perms ?: @(0600);
+    id protection = attributes[NSFileProtectionKey];
+    if (protection) keep[NSFileProtectionKey] = protection;
+    if (![[NSFileManager defaultManager] setAttributes:keep ofItemAtPath:path error:error]) return NO;
+    return YES;
+}
+
++ (BOOL)saveDataWithoutOverwriting:(NSData *)data toURL:(NSURL *)url error:(NSError **)error {
+    if (![[NSFileManager defaultManager] createDirectoryAtURL:url.URLByDeletingLastPathComponent
+                                  withIntermediateDirectories:YES attributes:nil error:error]) return NO;
+    if (![data writeToURL:url options:NSDataWritingWithoutOverwriting error:error]) return NO;
+    NSData *readback = [NSData dataWithContentsOfURL:url];
+    if (![readback isEqualToData:data]) return TTSetError(error, @"TikTok 备份回读失败。");
+    return YES;
+}
+
++ (BOOL)savePlist:(NSDictionary *)plist toURL:(NSURL *)url error:(NSError **)error {
+    if (![[NSFileManager defaultManager] createDirectoryAtURL:url.URLByDeletingLastPathComponent
+                                  withIntermediateDirectories:YES attributes:nil error:error]) return NO;
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:plist
+                                                             format:NSPropertyListBinaryFormat_v1_0
+                                                            options:0 error:error];
+    if (!data) return NO;
+    if (![data writeToURL:url options:NSDataWritingAtomic error:error]) return NO;
+    NSData *readback = [NSData dataWithContentsOfURL:url];
+    if (![readback isEqualToData:data]) return TTSetError(error, @"TikTok 备份回读失败。");
+    return YES;
+}
+
+#pragma mark 容器 / 备份
+
++ (nullable NSString *)discoverContainerWithLog:(NSMutableString *)log error:(NSError **)error {
+    NSString *raw = [ZBBackend.shared containerForBundle:kTTBundle log:log];
+    if (!raw.length) {
+        TTSetError(error, @"未找到 TikTok，请先打开一次。");
+        return nil;
+    }
+    return [self normalizedContainer:raw error:error];
+}
+
++ (NSString *)backupDirectoryForRoot:(NSString *)root {
+    return [ZBBackupDir(kTTBackupName) stringByAppendingPathComponent:root.lastPathComponent];
+}
+
++ (nullable NSDictionary *)baselineForRoot:(NSString *)root error:(NSError **)error {
+    NSString *url = [[self backupDirectoryForRoot:root] stringByAppendingPathComponent:@"OriginalSettings.plist"];
+    if (!ZBFileExists(url)) return nil;
+    NSData *data = [NSData dataWithContentsOfFile:url];
+    id parsed = data ? [NSPropertyListSerialization propertyListWithData:data
+                                                                 options:NSPropertyListImmutable
+                                                                  format:NULL error:error] : nil;
+    if (![parsed isKindOfClass:NSDictionary.class]) {
+        TTSetError(error, @"TikTok 原始设置备份格式异常。");
+        return nil;
+    }
+    NSDictionary *record = parsed;
+    if (![record[@"container"] isEqual:root] || ![record[@"bundle"] isEqual:kTTBundle] ||
+        ![record[@"chunk"] isKindOfClass:NSData.class]) {
+        TTSetError(error, @"TikTok 备份与当前安装不匹配。");
+        return nil;
+    }
+    if (record[@"blob"]) {
+        if (![record[@"blob"] isKindOfClass:NSData.class] ||
+            ![TikTokCodec blobState:record[@"blob"] error:error]) {
+            TTSetError(error, @"TikTok 原始 Libra 归档备份格式异常。");
+            return nil;
+        }
+    } else {
+        if (![record[@"groupPlaceholder"] isKindOfClass:NSNumber.class] || ![record[@"groupPlaceholder"] boolValue] ||
+            ![record[@"startupBlob"] isKindOfClass:NSData.class]) {
+            TTSetError(error, @"TikTok 原始配置备份不完整。");
+            return nil;
+        }
+    }
+    if (![TikTokCodec chunkObject:record[@"chunk"] error:error]) {
+        TTSetError(error, @"TikTok 辅助缓存备份格式异常。");
+        return nil;
+    }
+    if (record[@"startupBlob"]) {
+        if (![record[@"startupBlob"] isKindOfClass:NSData.class] ||
+            ![TikTokCodec blobState:record[@"startupBlob"] error:error]) {
+            TTSetError(error, @"TikTok 启动快照备份格式异常。");
+            return nil;
+        }
+    }
+    if (record[@"settingsBlob"]) {
+        if (![record[@"settingsBlob"] isKindOfClass:NSData.class] ||
+            ![TikTokCodec blobState:record[@"settingsBlob"] error:error]) {
+            TTSetError(error, @"TikTok 设置缓存备份格式异常。");
+            return nil;
+        }
+    }
+    return record;
+}
+
++ (BOOL)cacheModeForMetadata:(NSDictionary *)metadata chunkSize:(NSUInteger)chunkSize
+                       modeOut:(TTCacheMode *)modeOut
+                         error:(NSError **)error {
+    id sizesObj = metadata[@"sizes"];
+    id value = [sizesObj isKindOfClass:NSDictionary.class] ? sizesObj[kTTChunkName] : nil;
+    if (![value isKindOfClass:NSNumber.class] ||
+        CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) {
+        TTSetError(error, @"TikTok 辅助缓存登记长度类型不受支持，未修改。");
+        return NO;
+    }
+    NSNumber *number = value;
+    double d = number.doubleValue;
+    if (!isfinite(d) || d < 0 || d > 64.0 * 1024 * 1024 || d != (double)number.longLongValue) {
+        TTSetError(error, @"TikTok 辅助缓存登记长度类型不受支持，未修改。");
+        return NO;
+    }
+    if (number.longLongValue == (long long)chunkSize) {
+        if (modeOut) *modeOut = TTCacheModeIndexed;
+        return YES;
+    }
+    // SE2 已验证零索引与有效归档并存，辅助文件保持原样。
+    id status = metadata[@"status"];
+    id keys = metadata[@"keys"];
+    if (number.longLongValue == 0 &&
+        [status isKindOfClass:NSNumber.class] &&
+        CFGetTypeID((__bridge CFTypeRef)status) != CFBooleanGetTypeID() &&
+        [status doubleValue] == 0 &&
+        [keys isKindOfClass:NSArray.class] && [(NSArray *)keys count] == 0) {
+        if (modeOut) *modeOut = TTCacheModeCleared;
+        return YES;
+    }
+    if (modeOut) *modeOut = TTCacheModeInconsistent;
+    return YES;
+}
+
+#pragma mark 访问包装
+
++ (BOOL)checkTikTokFilesUnderRoot:(NSString *)root error:(NSError **)error {
+    for (NSString *relative in @[kTTDBRel,
+                                 [kTTCacheRel stringByAppendingString:kTTChunkName],
+                                 [kTTCacheRel stringByAppendingString:@"__metadata"]]) {
+        if (![self safePathUnderRoot:root relative:relative directory:NO allowMissing:NO error:error]) return NO;
+    }
+    for (NSString *suffix in @[@"-wal", @"-shm", @"-journal"]) {
+        NSString *relative = [kTTDBRel stringByAppendingString:suffix];
+        NSString *full = [root stringByAppendingPathComponent:relative];
+        if (ZBFileExists(full)) {
+            if (![self safePathUnderRoot:root relative:relative directory:NO allowMissing:NO error:error]) return NO;
+        }
+    }
+    return YES;
+}
+
++ (nullable id)accessContainer:(NSString *)container error:(NSError **)error
+                         block:(id _Nullable (^)(NSString *root, NSError **error))block {
+    NSString *root = [self normalizedContainer:container error:error];
+    if (!root) return nil;
+    int64_t token = [ZBBackend.shared grantAccess:root];
+    if (token < 0) {
+        TTSetError(error, @"无法访问 TikTok：请检查连接与签名设置");
+        return nil;
+    }
+    if (![self checkTikTokFilesUnderRoot:root error:error]) return nil;
+    return block(root, error);
+}
+
+#pragma mark 检查
 
 + (ZBResult *)inspectWithLog:(NSMutableString *)log {
     [log appendString:@"正在检查 TikTok 配置（只读，不写入任何文件）…\n"];
-    ZBBackend *be = [ZBBackend shared];
-    NSString *container = [be containerForBundle:kTTBundle log:log];
-    if (!container) {
-        return ZBRes(NO, @"未找到 TikTok（com.zhiliaoapp.musically），请先安装并打开一次。", log, @{});
-    }
+    NSError *error = nil;
+    NSString *container = [self discoverContainerWithLog:log error:&error];
+    if (!container) return ZBRes(NO, error.localizedDescription, log, nil);
     [log appendFormat:@"容器：%@\n", container];
-    NSArray<NSDictionary *> *items = [self scanContainer:container log:log];
-    // 开启状态：旧备份存在，或配置里出现 ttk_tabbar_liquid_glass_enabled=true/1
-    BOOL enabled = [self hasABMarkers];
-    NSMutableString *summary = [NSMutableString string];
-    for (NSDictionary *it in items) {
-        for (NSString *k in it[@"keys"]) {
-            if ([k hasPrefix:@"ttk_tabbar_liquid_glass_enabled="]) {
-                NSString *val = [[k componentsSeparatedByString:@"="] lastObject].lowercaseString;
-                if (![val isEqualToString:@"0"] && ![val isEqualToString:@"false"]) enabled = YES;
+
+    NSError *opError = nil;
+    id result = [self accessContainer:container error:&opError block:^id _Nullable(NSString *root, NSError **err) {
+        NSString *dbPath = [root stringByAppendingPathComponent:kTTDBRel];
+        TTDatabase *db = [[TTDatabase alloc] initWithPath:dbPath write:NO error:err];
+        if (!db) return nil;
+        TTRecord *groupRecord = [db recordForKey:kTTGroupKey allowsPlaceholder:YES error:err];
+        if (!groupRecord) return nil;
+        NSData *startupBlob = [db readStartupWithError:err];
+        if (!startupBlob) return nil;
+        NSDictionary *startup = [TikTokCodec blobState:startupBlob error:err];
+        if (!startup) return nil;
+        NSData *settingsBlob = [db readSettingsWithError:err];
+        if (!settingsBlob) return nil;
+        NSDictionary *settings = [TikTokCodec blobState:settingsBlob error:err];
+        if (!settings) return nil;
+        NSDictionary *state = startup;
+        if (groupRecord.data) {
+            state = [TikTokCodec blobState:groupRecord.data error:err];
+            if (!state) return nil;
+        }
+        NSString *chunkPath = [root stringByAppendingPathComponent:[kTTCacheRel stringByAppendingString:kTTChunkName]];
+        NSString *metaPath = [root stringByAppendingPathComponent:[kTTCacheRel stringByAppendingString:@"__metadata"]];
+        NSData *chunkData = [self readFile:chunkPath maxSize:64 * 1024 * 1024 error:err];
+        if (!chunkData) return nil;
+        NSDictionary *chunk = [TikTokCodec chunkObject:chunkData error:err];
+        if (!chunk) return nil;
+        NSData *metaData = [self readFile:metaPath maxSize:64 * 1024 * 1024 error:err];
+        if (!metaData) return nil;
+        NSDictionary *metadata = [TikTokCodec chunkObject:metaData error:err];
+        if (!metadata) return nil;
+        NSDictionary *auxiliary = [TikTokCodec configurationState:chunk error:err];
+        if (!auxiliary) return nil;
+        BOOL mainOn = [startup[@"main"] isKindOfClass:NSNumber.class] && [startup[@"main"] boolValue];
+        BOOL nonOn = [startup[@"nonFullscreen"] isKindOfClass:NSNumber.class] && [startup[@"nonFullscreen"] boolValue];
+        TTCacheMode mode = TTCacheModeInconsistent;
+        if (![self cacheModeForMetadata:metadata chunkSize:chunkData.length
+                                modeOut:&mode error:err]) return nil;
+        BOOL matches = [startup[@"main"] boolValue] == [settings[@"main"] boolValue] &&
+            [startup[@"nonFullscreen"] boolValue] == [settings[@"nonFullscreen"] boolValue] &&
+            [startup[@"main"] boolValue] == [state[@"main"] boolValue] &&
+            [startup[@"nonFullscreen"] boolValue] == [state[@"nonFullscreen"] boolValue] &&
+            (mode == TTCacheModeCleared ||
+             (mode == TTCacheModeIndexed &&
+              [auxiliary[@"main"] boolValue] == [state[@"main"] boolValue] &&
+              [auxiliary[@"nonFullscreen"] boolValue] == [state[@"nonFullscreen"] boolValue]));
+        NSDictionary *saved = [self baselineForRoot:root error:err];
+        if (err && *err) return nil;
+        NSString *encoding = [startup[@"encoding"] isKindOfClass:NSString.class] ? startup[@"encoding"] : @"unknown";
+        NSString *modeName = mode == TTCacheModeIndexed ? @"indexed" : (mode == TTCacheModeCleared ? @"cleared" : @"inconsistent");
+        [log appendFormat:@"启动快照：encoding=%@ main=%d nonFullscreen=%d；设置缓存：main=%d nonFullscreen=%d；辅助缓存：%@；groupData：%@\n",
+         encoding, mainOn, nonOn, [settings[@"main"] boolValue], [settings[@"nonFullscreen"] boolValue], modeName, groupRecord.data ? @"完整归档" : @"空占位 TYPE=0/DATA=NULL"];
+        return @{
+            @"snapshot": @{
+                @"container": root, @"encoding": encoding,
+                @"main": @(mainOn), @"nonFullscreen": @(nonOn),
+                @"enabled": @(mainOn && nonOn),
+                @"cacheReady": @(matches), @"cacheMode": modeName,
+                @"canRestore": @(saved != nil),
+                @"usesStartupSnapshotOnly": @(groupRecord.data == nil)
+            }
+        };
+    }];
+    if (!result) return ZBRes(NO, opError.localizedDescription ?: @"TikTok 检查失败", log, nil);
+    NSDictionary *snap = result[@"snapshot"];
+    BOOL enabled = [snap[@"enabled"] boolValue];
+    BOOL cacheReady = [snap[@"cacheReady"] boolValue];
+    NSString *cacheMode = snap[@"cacheMode"] ?: @"unknown";
+    NSString *message = enabled
+        ? [NSString stringWithFormat:@"TikTok 液态玻璃已开启（编码 %@，辅助缓存 %@）%@", snap[@"encoding"],
+           cacheReady ? @"已同步" : @"待同步", cacheReady ? @"" : @"，可重新开启同步底栏配置"]
+        : @"TikTok 液态玻璃未开启";
+    if (!cacheReady && enabled && [cacheMode isEqualToString:@"inconsistent"]) {
+        message = [message stringByAppendingString:@"；启动快照与辅助缓存不一致"];
+    }
+    return ZBRes(YES, message, log, @{
+        @"enabled": @(enabled),
+        @"container": snap[@"container"] ?: container,
+        @"encoding": snap[@"encoding"] ?: @"unknown",
+        @"cacheReady": @(cacheReady),
+        @"cacheMode": cacheMode,
+        @"canRestore": snap[@"canRestore"] ?: @NO
+    });
+}
+
+#pragma mark 写入 / 恢复
+
++ (nullable NSString *)changeContainer:(NSString *)container operation:(TTOperation)operation
+                               enabled:(BOOL)enabledValue log:(NSMutableString *)log
+                                 error:(NSError **)error {
+    __block NSString *resultMessage = nil;
+    NSError *opError = nil;
+    id result = [self accessContainer:container error:&opError block:^id _Nullable(NSString *root, NSError **err) {
+        [self checkTikTokFilesUnderRoot:root error:err];
+        if (err && *err) return nil;
+        TTDatabase *db = [[TTDatabase alloc] initWithPath:[root stringByAppendingPathComponent:kTTDBRel]
+                                                    write:YES error:err];
+        if (!db) return nil;
+        NSArray<NSString *> *urls = @[
+            [root stringByAppendingPathComponent:[kTTCacheRel stringByAppendingString:kTTChunkName]],
+            [root stringByAppendingPathComponent:[kTTCacheRel stringByAppendingString:@"__metadata"]]
+        ];
+        NSMutableArray<NSData *> *originals = [NSMutableArray array];
+        for (NSString *url in urls) {
+            NSData *data = [self readFile:url maxSize:64 * 1024 * 1024 error:err];
+            if (!data) return nil;
+            [originals addObject:data];
+        }
+        TTRecord *groupRecord = [db recordForKey:kTTGroupKey allowsPlaceholder:YES error:err];
+        if (!groupRecord) return nil;
+        NSData *blob = groupRecord.data;
+        NSData *startupBlob = [db readStartupWithError:err];
+        if (!startupBlob) return nil;
+        NSData *settingsBlob = [db readSettingsWithError:err];
+        if (!settingsBlob) return nil;
+        NSDictionary *chunk = [TikTokCodec chunkObject:originals[0] error:err];
+        if (!chunk) return nil;
+        NSDictionary *metadata = [TikTokCodec chunkObject:originals[1] error:err];
+        if (!metadata) return nil;
+        TTCacheMode mode = TTCacheModeInconsistent;
+        if (![self cacheModeForMetadata:metadata chunkSize:originals[0].length
+                                modeOut:&mode error:err]) return nil;
+        if (mode == TTCacheModeInconsistent) {
+            id sizes = metadata[@"sizes"];
+            id registered = [sizes isKindOfClass:NSDictionary.class] ? sizes[kTTChunkName] : nil;
+            id status = metadata[@"status"];
+            id keys = metadata[@"keys"];
+            NSUInteger keyCount = [keys isKindOfClass:NSArray.class] ? [(NSArray *)keys count] : 0;
+            if (err) {
+                *err = TTError([NSString stringWithFormat:@"TikTok 辅助缓存与元数据长度不匹配（登记 %@，实际 %lu，status=%@，keys=%lu），未修改。",
+                                registered ?: @"未知", (unsigned long)originals[0].length,
+                                status ?: @"无", (unsigned long)keyCount]);
+            }
+            return nil;
+        }
+        NSDictionary *saved = [self baselineForRoot:root error:err];
+        if (err && *err) return nil;
+        BOOL restoring = operation == TTOperationRestore;
+        if (restoring && !saved) {
+            if (err) *err = TTError(@"当前 TikTok 安装还没有原始设置备份。");
+            return nil;
+        }
+        NSMutableDictionary *savedMut = saved ? [saved mutableCopy] : nil;
+        // 旧版没有修改启动快照；首次手动操作时补存当前快照，保留旧的 Libra 基线。
+        BOOL supplementBaseline = NO;
+        if (savedMut && !savedMut[@"startupBlob"]) {
+            savedMut[@"startupBlob"] = startupBlob;
+            supplementBaseline = YES;
+        }
+        if (savedMut && !savedMut[@"settingsBlob"]) {
+            savedMut[@"settingsBlob"] = settingsBlob;
+            supplementBaseline = YES;
+        }
+        // 空占位之后若由 TikTok 重新生成归档，首次手动操作再补存该归档基线。
+        if (savedMut && !savedMut[@"blob"] && blob) {
+            savedMut[@"blob"] = blob;
+            supplementBaseline = YES;
+        }
+        // 在停用状态下从未修改过辅助文件，首次重新登记后再捕获它的基线。
+        if (mode == TTCacheModeIndexed && savedMut[@"auxiliaryManaged"] &&
+            ![savedMut[@"auxiliaryManaged"] boolValue]) {
+            savedMut[@"chunk"] = originals[0];
+            savedMut[@"metadata"] = originals[1];
+            savedMut[@"auxiliaryManaged"] = @YES;
+            supplementBaseline = YES;
+        }
+        NSData *oldBlob = restoring ? savedMut[@"blob"] : nil;
+        NSData *oldStartup = restoring ? savedMut[@"startupBlob"] : nil;
+        NSData *oldSettings = restoring ? savedMut[@"settingsBlob"] : nil;
+        NSData *newSettings = [TikTokCodec patchBlob:settingsBlob enabled:enabledValue
+                                             original:oldSettings error:err];
+        if (!newSettings) return nil;
+        NSDictionary *oldChunk = nil;
+        if (restoring) {
+            oldChunk = [TikTokCodec chunkObject:savedMut[@"chunk"] error:err];
+            if (!oldChunk) return nil;
+        }
+        NSData *newBlob = blob ? [TikTokCodec patchBlob:blob enabled:enabledValue original:oldBlob error:err] : nil;
+        if (blob && !newBlob) return nil;
+        NSData *newStartup = [TikTokCodec patchBlob:startupBlob enabled:enabledValue original:oldStartup error:err];
+        if (!newStartup) return nil;
+        NSArray<NSData *> *outputs = originals;
+        if (mode == TTCacheModeIndexed) {
+            NSDictionary *patched = [TikTokCodec patchConfiguration:chunk enabled:enabledValue
+                                                           original:oldChunk error:err];
+            if (!patched) return nil;
+            NSData *newChunk = [patched isEqual:chunk] ? originals[0] : [TikTokCodec encodeChunk:patched error:err];
+            if (!newChunk) return nil;
+            NSDictionary *oldSizes = metadata[@"sizes"];
+            if (![oldSizes isKindOfClass:NSDictionary.class]) {
+                if (err) *err = TTError(@"TikTok 辅助缓存元数据缺少 sizes，未修改。");
+                return nil;
+            }
+            NSMutableDictionary *sizes = [oldSizes mutableCopy];
+            sizes[kTTChunkName] = @(newChunk.length);
+            NSMutableDictionary *newMetadata = [metadata mutableCopy];
+            newMetadata[@"sizes"] = sizes;
+            NSData *newMeta = [newMetadata isEqual:metadata] ? originals[1] : [TikTokCodec encodeChunk:newMetadata error:err];
+            if (!newMeta) return nil;
+            outputs = @[newChunk, newMeta];
+        }
+        NSString *base = [self backupDirectoryForRoot:root];
+        NSString *transaction = [base stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+        if (![[NSFileManager defaultManager] createDirectoryAtPath:transaction
+                                      withIntermediateDirectories:YES attributes:nil error:err]) return nil;
+        // SQLite 官方备份 API 包含 WAL 中已提交的数据，不移动或删除 WAL/SHM。
+        if (![db backupToURL:[NSURL fileURLWithPath:[transaction stringByAppendingPathComponent:@"UnifyStorage.sqlite"]]
+                       error:err]) return nil;
+        NSMutableDictionary *record = [NSMutableDictionary dictionary];
+        record[@"container"] = root;
+        record[@"bundle"] = kTTBundle;
+        record[@"groupPlaceholder"] = @(blob == nil);
+        record[@"startupBlob"] = startupBlob;
+        record[@"settingsBlob"] = settingsBlob;
+        record[@"chunk"] = originals[0];
+        record[@"metadata"] = originals[1];
+        record[@"auxiliaryManaged"] = @(mode == TTCacheModeIndexed);
+        if (blob) record[@"blob"] = blob;
+        NSData *recordData = [NSPropertyListSerialization dataWithPropertyList:record
+                                                                        format:NSPropertyListBinaryFormat_v1_0
+                                                                       options:0 error:err];
+        if (!recordData) return nil;
+        NSURL *beforeURL = [NSURL fileURLWithPath:[transaction stringByAppendingPathComponent:@"Before.plist"]];
+        if (![self saveDataWithoutOverwriting:recordData toURL:beforeURL error:err]) return nil;
+        NSURL *baselineURL = [NSURL fileURLWithPath:[base stringByAppendingPathComponent:@"OriginalSettings.plist"]];
+        if (!saved) {
+            if (![self saveDataWithoutOverwriting:recordData toURL:baselineURL error:err]) return nil;
+        } else if (supplementBaseline) {
+            if (![self savePlist:savedMut toURL:baselineURL error:err]) return nil;
+        }
+        NSMutableDictionary *journal = [NSMutableDictionary dictionaryWithDictionary:@{
+            @"pending": @YES, @"container": root, @"bundle": kTTBundle, @"date": NSDate.date
+        }];
+        NSURL *journalURL = [NSURL fileURLWithPath:[transaction stringByAppendingPathComponent:@"Transaction.plist"]];
+        BOOL (^saveJournal)(NSError **) = ^BOOL(NSError **journalError) {
+            NSData *data = [NSPropertyListSerialization dataWithPropertyList:journal
+                                                                       format:NSPropertyListBinaryFormat_v1_0
+                                                                      options:0 error:journalError];
+            if (!data) return NO;
+            if (![data writeToURL:journalURL options:NSDataWritingAtomic error:journalError]) return NO;
+            if (![[NSData dataWithContentsOfURL:journalURL] isEqualToData:data]) {
+                if (journalError) *journalError = TTError(@"事务记录回读失败。");
+                return NO;
+            }
+            return YES;
+        };
+        if (!saveJournal(err)) return nil;
+        NSMutableArray<NSDictionary *> *attributes = [NSMutableArray array];
+        for (NSString *url in urls) {
+            NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:url error:err];
+            if (!attrs) return nil;
+            [attributes addObject:attrs];
+        }
+        if (![db exec:@"BEGIN IMMEDIATE" error:err]) return nil;
+        NSMutableArray<NSNumber *> *written = [NSMutableArray array];
+        NSError *failure = nil;
+        BOOL ok = YES;
+        // 写前核对：数据库三份记录与辅助文件均需与刚读取时一致。
+        TTRecord *recheckGroup = [db recordForKey:kTTGroupKey allowsPlaceholder:YES error:&failure];
+        NSData *recheckStartup = ok ? [db readStartupWithError:&failure] : nil;
+        NSData *recheckSettings = ok ? [db readSettingsWithError:&failure] : nil;
+        NSMutableArray<NSData *> *recheckFiles = [NSMutableArray array];
+        if (!recheckGroup || !recheckStartup || !recheckSettings || ![recheckGroup isEqual:groupRecord] ||
+            ![recheckStartup isEqualToData:startupBlob] || ![recheckSettings isEqualToData:settingsBlob]) {
+            ok = NO;
+            if (!failure) failure = TTError(@"TikTok 配置发生变化，请完全退出后重试。");
+        }
+        for (NSUInteger i = 0; ok && i < urls.count; i++) {
+            NSData *data = [self readFile:urls[i] maxSize:64 * 1024 * 1024 error:&failure];
+            if (!data || ![data isEqualToData:originals[i]]) {
+                ok = NO;
+                if (!failure) failure = TTError(@"TikTok 配置发生变化，请完全退出后重试。");
+                break;
+            }
+            [recheckFiles addObject:data];
+        }
+        if (ok) {
+            for (NSUInteger index = 0; index < urls.count; index++) {
+                if ([outputs[index] isEqualToData:originals[index]]) continue;
+                if (![self checkAbsoluteTarget:urls[index] root:root error:&failure]) { ok = NO; break; }
+                [written addObject:@(index)];
+                if (![self writeData:outputs[index] toPath:urls[index] attributes:attributes[index] error:&failure]) { ok = NO; break; }
+                NSData *check = [self readFile:urls[index] maxSize:64 * 1024 * 1024 error:&failure];
+                if (!check || ![check isEqualToData:outputs[index]]) {
+                    ok = NO;
+                    if (!failure) failure = TTError(@"TikTok 辅助缓存回读失败。");
+                    break;
+                }
             }
         }
-        if (summary.length < 300) [summary appendFormat:@"%@(%@) ", it[@"rel"], it[@"kind"]];
+        if (ok && newBlob && ![newBlob isEqualToData:blob]) {
+            if (![db updateData:newBlob key:kTTGroupKey error:&failure]) ok = NO;
+        }
+        if (ok && ![newStartup isEqualToData:startupBlob]) {
+            if (![db updateData:newStartup key:kTTStartupKey error:&failure]) ok = NO;
+        }
+        if (ok && ![newSettings isEqualToData:settingsBlob]) {
+            if (![db updateData:newSettings key:kTTRowKeySettings error:&failure]) ok = NO;
+        }
+        if (ok) {
+            TTRecord *expectedGroup = [TTRecord recordWithType:groupRecord.storageType data:newBlob];
+            TTRecord *actualGroup = [db recordForKey:kTTGroupKey allowsPlaceholder:YES error:&failure];
+            NSData *actualStartup = [db readStartupWithError:&failure];
+            NSData *actualSettings = [db readSettingsWithError:&failure];
+            if (!actualGroup || ![actualGroup isEqual:expectedGroup] ||
+                !actualStartup || ![actualStartup isEqualToData:newStartup] ||
+                !actualSettings || ![actualSettings isEqualToData:newSettings]) {
+                ok = NO;
+                if (!failure) failure = TTError(@"TikTok 数据库回读失败。");
+            }
+        }
+        if (ok) {
+            if (![db exec:@"COMMIT" error:&failure]) ok = NO;
+        }
+        if (!ok) {
+            NSString *failureText = failure.localizedDescription ?: @"TikTok 写入失败";
+            BOOL rollbackOK = YES;
+            if (![db exec:@"ROLLBACK" error:nil]) rollbackOK = NO;
+            TTRecord *g2 = [db recordForKey:kTTGroupKey allowsPlaceholder:YES error:nil];
+            NSData *s2 = [db readStartupWithError:nil];
+            NSData *set2 = [db readSettingsWithError:nil];
+            if (![g2 isEqual:groupRecord] || !s2 || ![s2 isEqualToData:startupBlob] ||
+                !set2 || ![set2 isEqualToData:settingsBlob]) rollbackOK = NO;
+            for (NSNumber *num in [written reverseObjectEnumerator]) {
+                NSUInteger index = num.unsignedIntegerValue;
+                NSError *rbError = nil;
+                if (![self checkAbsoluteTarget:urls[index] root:root error:&rbError] ||
+                    ![self writeData:originals[index] toPath:urls[index] attributes:attributes[index] error:&rbError]) {
+                    rollbackOK = NO;
+                    continue;
+                }
+                NSData *check = [self readFile:urls[index] maxSize:64 * 1024 * 1024 error:&rbError];
+                if (!check || ![check isEqualToData:originals[index]]) rollbackOK = NO;
+            }
+            journal[@"pending"] = @(!rollbackOK);
+            journal[@"rolledBack"] = @(rollbackOK);
+            saveJournal(nil);
+            if (err) {
+                *err = TTError([failureText stringByAppendingString:
+                                rollbackOK ? @"。本次修改已回滚。" : [@"。部分回滚失败，备份位于：" stringByAppendingString:transaction]]);
+            }
+            return nil;
+        }
+        journal[@"pending"] = @NO;
+        saveJournal(nil);
+        if (restoring) resultMessage = @"已恢复 TikTok 原始开关，请重新启动 TikTok。";
+        else if (enabledValue) resultMessage = @"已同步三份数据库配置与有效辅助缓存，请重新启动 TikTok。";
+        else resultMessage = @"已关闭液态玻璃底栏，请重新启动 TikTok。";
+        return @YES;
+    }];
+    if (!result) {
+        if (error) *error = opError ?: TTError(@"TikTok 操作失败");
+        return nil;
     }
-    NSString *msg = items.count
-        ? [NSString stringWithFormat:@"已定位 %lu 个 TikTok 配置文件：%@（当前版本仅只读检查，不写入）", (unsigned long)items.count, summary]
-        : @"已扫描 TikTok 容器，暂未发现液态玻璃配置键（当前版本仅只读检查，不写入）";
-    return ZBRes(YES, msg, log, @{@"enabled": @(enabled), @"container": container, @"matches": @(items.count)});
+    [log appendFormat:@"%@\n", resultMessage];
+    return resultMessage;
+}
+
++ (ZBResult *)setEnabled:(BOOL)enabled log:(NSMutableString *)log {
+    [log appendString:enabled ? @"正在开启 TikTok 液态玻璃…\n" : @"正在关闭 TikTok 液态玻璃…\n"];
+    NSError *error = nil;
+    NSString *container = [self discoverContainerWithLog:log error:&error];
+    if (!container) return ZBRes(NO, error.localizedDescription, log, nil);
+    [log appendFormat:@"容器：%@\n", container];
+    NSString *message = [self changeContainer:container operation:TTOperationSetEnabled
+                                      enabled:enabled log:log error:&error];
+    if (!message) return ZBRes(NO, error.localizedDescription, log, @{@"enabled": @NO});
+    ZBResult *check = [self inspectWithLog:log];
+    if (check.ok) {
+        return ZBRes(YES, message, log, check.info);
+    }
+    return ZBRes(YES, [message stringByAppendingFormat:@"\n配置已写入，但重新检测失败：%@", check.message],
+                 log, @{@"enabled": @(enabled)});
+}
+
++ (ZBResult *)restoreLog:(NSMutableString *)log {
+    [log appendString:@"正在恢复 TikTok 原始配置…\n"];
+    NSError *error = nil;
+    NSString *container = [self discoverContainerWithLog:log error:&error];
+    if (container) {
+        NSString *baseline = [[self backupDirectoryForRoot:container] stringByAppendingPathComponent:@"OriginalSettings.plist"];
+        if (ZBFileExists(baseline)) {
+            NSString *message = [self changeContainer:container operation:TTOperationRestore
+                                              enabled:NO log:log error:&error];
+            if (!message) return ZBRes(NO, error.localizedDescription, log, @{@"enabled": @YES});
+            ZBResult *check = [self inspectWithLog:log];
+            if (check.ok) return ZBRes(YES, message, log, check.info);
+            return ZBRes(YES, [message stringByAppendingFormat:@"\n配置已恢复，但重新检测失败：%@", check.message],
+                         log, @{@"enabled": @NO});
+        }
+    }
+    if ([self hasLegacyBackupFiles]) return [self legacyRestoreLog:log];
+    return ZBRes(NO, @"当前 TikTok 安装还没有原始设置备份。", log, @{@"enabled": @NO});
+}
+
+#pragma mark - 旧版备份清理（整行还原）
+
++ (BOOL)hasLegacyBackupFiles {
+    NSArray *names = @[@"ab_persistDataKey.orig", @"ab_settings.orig", @"libra_groupData_sqlite.orig",
+                       @"libra_groupData.chunk.orig", @"libra_metadata.orig"];
+    for (NSString *n in names) {
+        if (ZBFileExists([ZBBackupDir(kTTBackupName) stringByAppendingPathComponent:n])) return YES;
+    }
+    NSString *manifest = [ZBBackupDir(kTTBackupName) stringByAppendingPathComponent:@"manifest.plist"];
+    NSArray *items = [NSArray arrayWithContentsOfFile:manifest];
+    return items.count > 0;
 }
 
 + (NSString *)manifestPath {
@@ -277,16 +942,10 @@ static BOOL TTFileIsRegular(NSString *path, unsigned long long *sizeOut) {
 }
 
 + (BOOL)hasABMarkers {
-    NSArray *names = @[@"ab_persistDataKey.orig", @"ab_settings.orig", @"libra_groupData_sqlite.orig",
-                       @"libra_groupData.chunk.orig", @"libra_metadata.orig"];
-    for (NSString *n in names) {
-        if (ZBFileExists([ZBBackupDir(kTTBackupName) stringByAppendingPathComponent:n])) return YES;
-    }
-    return NO;
+    return [self hasLegacyBackupFiles];
 }
 
-/// 把一段数据写回 TikTok 的 AWEStorage 统一存储（UnifyStorage.sqlite 的 UNIFYTABLE 行）。
-/// 仅用于还原旧备份：写入后回读校验，失败自动回滚。
+/// 旧版清理使用：把一段数据写回 TikTok 的 AWEStorage 统一存储（UnifyStorage.sqlite 的 UNIFYTABLE 行）。
 + (BOOL)writeBlob:(NSData *)blob rowKey:(NSString *)rowKey backupName:(NSString *)backupName
         container:(NSString *)container log:(NSMutableString *)log errorOut:(NSString **)errOut {
     if (!blob.length) { if (errOut) *errOut = @"待写入数据为空"; return NO; }
@@ -299,7 +958,6 @@ static BOOL TTFileIsRegular(NSString *path, unsigned long long *sizeOut) {
     [be grantAccess:[dbPath stringByAppendingString:@"-shm"]];
     if (!ZBFileExists(dbPath)) { if (errOut) *errOut = @"未找到 UnifyStorage.sqlite"; return NO; }
     NSString *backupPath = [ZBBackupDir(kTTBackupName) stringByAppendingPathComponent:backupName];
-
     sqlite3 *db = NULL;
     int rc = sqlite3_open_v2(dbPath.fileSystemRepresentation, &db, SQLITE_OPEN_READWRITE, NULL);
     if (rc != SQLITE_OK || !db) {
@@ -310,7 +968,6 @@ static BOOL TTFileIsRegular(NSString *path, unsigned long long *sizeOut) {
         return NO;
     }
     sqlite3_busy_timeout(db, 3000);
-
     NSData *cur = nil;
     sqlite3_stmt *st = NULL;
     if (sqlite3_prepare_v2(db, "SELECT DATA FROM UNIFYTABLE WHERE DOMAIN=?1 AND KEY=?2", -1, &st, NULL) == SQLITE_OK) {
@@ -332,11 +989,7 @@ static BOOL TTFileIsRegular(NSString *path, unsigned long long *sizeOut) {
     }
     [log appendFormat:@"AB[%@]: 当前数据 %lu 字节，待写入 %lu 字节\n", rowKey,
      (unsigned long)cur.length, (unsigned long)blob.length];
-    if (!ZBFileExists(backupPath)) {
-        [cur writeToFile:backupPath atomically:YES];
-        [log appendFormat:@"AB[%@]: 已备份原始行数据\n", rowKey];
-    }
-
+    if (!ZBFileExists(backupPath)) [cur writeToFile:backupPath atomically:YES];
     BOOL wrote = NO;
     sqlite3_exec(db, "BEGIN IMMEDIATE", NULL, NULL, NULL);
     rc = sqlite3_prepare_v2(db, "UPDATE UNIFYTABLE SET DATA=?1 WHERE DOMAIN=?2 AND KEY=?3", -1, &st, NULL);
@@ -348,14 +1001,9 @@ static BOOL TTFileIsRegular(NSString *path, unsigned long long *sizeOut) {
         sqlite3_finalize(st);
         if (rc == SQLITE_DONE && sqlite3_changes(db) > 0) {
             if (sqlite3_exec(db, "COMMIT", NULL, NULL, NULL) == SQLITE_OK) wrote = YES;
-        } else {
-            [log appendFormat:@"AB[%@]: UPDATE 失败 rc=%d (%s)\n", rowKey, rc, sqlite3_errmsg(db)];
         }
-    } else {
-        [log appendFormat:@"AB[%@]: 准备 UPDATE 失败 (%s)\n", rowKey, sqlite3_errmsg(db)];
     }
     if (!wrote) sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
-
     BOOL verified = NO;
     if (wrote) {
         NSData *back = nil;
@@ -374,7 +1022,6 @@ static BOOL TTFileIsRegular(NSString *path, unsigned long long *sizeOut) {
             sqlite3_exec(db, "PRAGMA wal_checkpoint(PASSIVE)", NULL, NULL, NULL);
             [log appendFormat:@"AB[%@]: 写入并回读校验成功\n", rowKey];
         } else {
-            [log appendFormat:@"AB[%@]: 回读校验失败，尝试回滚\n", rowKey];
             sqlite3_exec(db, "BEGIN IMMEDIATE", NULL, NULL, NULL);
             if (sqlite3_prepare_v2(db, "UPDATE UNIFYTABLE SET DATA=?1 WHERE DOMAIN=?2 AND KEY=?3", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_blob(st, 1, cur.bytes, (int)cur.length, TT_SQLITE_TRANSIENT);
@@ -387,12 +1034,12 @@ static BOOL TTFileIsRegular(NSString *path, unsigned long long *sizeOut) {
         }
     }
     sqlite3_close(db);
-    if (!verified && errOut) *errOut = wrote ? [NSString stringWithFormat:@"%@ 回读校验失败", rowKey] : [NSString stringWithFormat:@"%@ 写入失败", rowKey];
+    if (!verified && errOut) *errOut = wrote ? [NSString stringWithFormat:@"%@ 回读校验失败", rowKey]
+                                              : [NSString stringWithFormat:@"%@ 写入失败", rowKey];
     return verified;
 }
 
-+ (ZBResult *)restoreLog:(NSMutableString *)log {
-    [log appendString:@"正在恢复 TikTok 原始配置…\n"];
++ (ZBResult *)legacyRestoreLog:(NSMutableString *)log {
     ZBBackend *be = [ZBBackend shared];
     NSString *container = [be containerForBundle:kTTBundle log:log];
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -401,8 +1048,6 @@ static BOOL TTFileIsRegular(NSString *path, unsigned long long *sizeOut) {
     if (!manifest.count) manifest = @[];
     BOOL hasAny = (manifest.count > 0);
     NSUInteger failCount = 0, restoredCount = 0;
-
-    // 1) AWEStorage 行与 Libra 行的原始数据
     NSArray *rowJobs = @[
         @[@"ab_persistDataKey.orig", kTTRowKeyPersist],
         @[@"ab_settings.orig", kTTRowKeySettings],
@@ -426,8 +1071,6 @@ static BOOL TTFileIsRegular(NSString *path, unsigned long long *sizeOut) {
             [log appendFormat:@"AB[%@]: 恢复失败 %@\n", key, err ?: @"?"];
         }
     }
-
-    // 2) Libra groupData 块与 __metadata
     NSArray *chunkJobs = @[
         @[kTTLibraChunkRel, @"libra_groupData.chunk.orig", @"Libra groupData 块"],
         @[kTTLibraMetaRel, @"libra_metadata.orig", @"Libra metadata"],
@@ -452,8 +1095,6 @@ static BOOL TTFileIsRegular(NSString *path, unsigned long long *sizeOut) {
             [log appendFormat:@"%@: 恢复失败\n", label];
         }
     }
-
-    // 3) manifest 记录的文件（容器 UUID 可能变化：用当前 container + rel 重新拼接；备份按文件名在当前备份目录查找）
     for (NSDictionary *m in manifest) {
         hasAny = YES;
         NSString *rel = m[@"rel"];
@@ -475,8 +1116,7 @@ static BOOL TTFileIsRegular(NSString *path, unsigned long long *sizeOut) {
             [log appendFormat:@"%@: 恢复失败\n", rel];
         }
     }
-
-    if (!hasAny) return ZBRes(NO, @"尚未保存 TikTok 原始配置备份", log, @{});
+    if (!hasAny) return ZBRes(NO, @"尚未保存 TikTok 原始配置备份", log, @{@"enabled": @NO});
     if (failCount) return ZBRes(NO, @"TikTok 原始配置恢复未完全成功", log, @{@"enabled": @YES});
     [fm removeItemAtPath:[self manifestPath] error:nil];
     return ZBRes(YES, @"已恢复 TikTok 原始配置，请完全退出 TikTok 后重新打开", log, @{@"enabled": @NO, @"restored": @(restoredCount)});

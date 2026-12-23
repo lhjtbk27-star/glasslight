@@ -9,6 +9,16 @@ struct ModuleDetailView: View {
     @State private var showConfig = false
     @State private var showLog = false
     @State private var showXHSConfirm = false
+    @State private var igAccount = ""
+
+    /// Instagram 账号列表（核心 inspect 返回）；未检查前为空。
+    private var igAccounts: [[String: Any]] {
+        store.moduleInfo[appID]?["accounts"] as? [[String: Any]] ?? []
+    }
+    private var effectiveIGAccount: String {
+        if !igAccount.isEmpty { return igAccount }
+        return store.moduleInfo[appID]?["selectedAccount"] as? String ?? ""
+    }
 
     private var app: GlassApp? { store.app(id: appID) }
     private var busy: Bool { store.busyIDs.contains(appID) }
@@ -120,7 +130,8 @@ struct ModuleDetailView: View {
                             if on, app.id == "xhs", app.state != .on {
                                 showXHSConfirm = true
                             } else {
-                                store.setToggle(app, on: on)
+                                store.setToggle(app, on: on,
+                                                account: app.id == "instagram" ? effectiveIGAccount : nil)
                             }
                         }))
                         .labelsHidden()
@@ -141,10 +152,40 @@ struct ModuleDetailView: View {
                 .padding(.horizontal, 14).padding(.vertical, 8)
             }
 
+            if app.id == "instagram" {
+                if !igAccounts.isEmpty {
+                    Divider().padding(.leading, 14)
+                    Picker("账号", selection: Binding(
+                        get: { effectiveIGAccount },
+                        set: { newValue in
+                            igAccount = newValue
+                            store.inspect(app, account: newValue)
+                        })) {
+                        ForEach(igAccounts.indices, id: \.self) { index in
+                            let id = igAccounts[index]["id"] as? String ?? ""
+                            let stateText = igAccounts[index]["stateText"] as? String ?? ""
+                            Text(stateText.isEmpty ? id : "\(id) · \(stateText)").tag(id)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .disabled(busy)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                }
+                Divider().padding(.leading, 14)
+                Picker(app.state == .on ? "下次开启样式" : "开启样式",
+                       selection: $store.igStyle) {
+                    Text("系统原生样式（推荐）").tag(0)
+                    Text("Instagram 自制样式").tag(1)
+                }
+                .pickerStyle(.menu)
+                .disabled(busy)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+            }
+
             Divider().padding(.leading, 14)
 
             Button {
-                store.inspect(app)
+                store.inspect(app, account: app.id == "instagram" ? effectiveIGAccount : nil)
             } label: {
                 HStack {
                     Label("检查当前状态", systemImage: "magnifyingglass")
@@ -194,7 +235,8 @@ struct ModuleDetailView: View {
                app.state == .on || app.state == .warning || app.state == .rewritten {
                 Divider().padding(.leading, 66)
                 Button {
-                    store.setToggle(app, on: false)
+                    store.setToggle(app, on: false,
+                                    account: app.id == "instagram" ? effectiveIGAccount : nil)
                 } label: {
                     HStack {
                         Label("还原备份", systemImage: "arrow.uturn.backward")
@@ -217,6 +259,9 @@ struct ModuleDetailView: View {
         if app.isReadOnlyCheck { return "只读检查不写入配置，因此没有备份。" }
         if app.id == "xhs" { return "开启时自动备份原始配置（不锁定文件）；还原备份即恢复原始设置并关闭液态玻璃。卸载大玻璃前请先还原。" }
         if app.id == "bilibili" { return "备份保存在哔哩哔哩容器内；还原备份即恢复原始设置并关闭液态玻璃。" }
+        if ["facebook", "instagram", "youtube", "tiktok"].contains(app.id) {
+            return "首次操作自动保存原始配置基线（不锁定文件）；还原备份即恢复原始设置并关闭液态玻璃。备份保存在本 App 内，卸载大玻璃前请先还原。"
+        }
         return "开启时自动备份原始配置并锁定缓存防回写；还原备份即恢复原始设置、解锁并关闭液态玻璃。备份保存在本 App 内，卸载大玻璃前请先还原。"
     }
 
@@ -226,7 +271,9 @@ struct ModuleDetailView: View {
             return app.state == .on ? "已备份（在哔哩哔哩容器内）" : "开启时自动备份"
         }
         if hasBackup {
-            if app.id == "xhs" { return "已备份原始配置（不锁定文件）" }
+            if ["xhs", "facebook", "instagram", "youtube", "tiktok"].contains(app.id) {
+                return "已备份原始配置（不锁定文件）"
+            }
             return app.state == .on ? "已备份 · 缓存已锁定" : "已备份原始配置"
         }
         return "暂无备份"
