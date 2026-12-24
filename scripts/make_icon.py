@@ -127,7 +127,11 @@ def _artwork(bundle_id, term, country):
 
 # Pinned clean icons: these apps' current store artwork carries promo
 # badge strips, so use the clean pre-promo artwork instead.
+# bilibili's CN store icon currently carries a “跨年晚会” campaign banner;
+# pin the clean mainland original (512px, pink TV-outline design,
+# tv.danmaku.bilianime) from the upstream GlassForSlabs icon set.
 OVERRIDES = {
+    "bilibili": "https://raw.githubusercontent.com/VincentGan260/GlassForSlabs/main/Resources/AppIcons/bili.png",
     "dianping": "https://img01.yzcdn.cn/upload_files/2023/12/11/FjKqnMzUATfkfH1ET5zue36VOUil.png",
     "taobao": "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource221/v4/8a/e7/ed/8ae7edcf-88a1-2aa5-111f-9b56afab4428/Placeholder.mill/400x400bb-75.webp",
     "netease": "https://img.95262.com/images/36/2f/26ce84f784563e49000ca7c14d6d6ad796e62f36.png",
