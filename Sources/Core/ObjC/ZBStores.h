@@ -62,11 +62,25 @@ int64_t ZBCloudDriveGrant(NSString *path);
 + (ZBResult *)restoreLog:(NSMutableString *)log;
 @end
 
-#pragma mark - X
+#pragma mark - X（com.atebits.Tweetie2，12.53 七项灰度与官方高光入口）
 
 @interface ZBXStore : NSObject
+/// 只读检查全部 X 账号；account 为空时默认选择当前登录账号或首个可读取账号。
++ (ZBResult *)inspectLog:(NSMutableString *)log account:(nullable NSString *)account;
+/// 按账号开启/关闭：开启写入七项布尔灰度与兼容字符串；当前登录账号同步本机偏好（官方高光默认关闭）。
++ (ZBResult *)setEnabled:(BOOL)enabled account:(nullable NSString *)account log:(NSMutableString *)log;
+/// 按字段恢复指定账号首次操作前的原始设置与本地偏好。
++ (ZBResult *)restoreLog:(NSMutableString *)log account:(nullable NSString *)account;
+@end
+
+#pragma mark - Messenger（com.facebook.Messenger 共享配置）
+
+@interface ZBMessengerStore : NSObject
+/// 只读检查 Messenger 共享 AppGroup 内的本地覆盖状态。
 + (ZBResult *)inspectWithLog:(NSMutableString *)log;
+/// 只合并 mobileconfig/mc_overrides.json 中组 102680 的参数 176（floating_tab_bar_interactions）。
 + (ZBResult *)setEnabled:(BOOL)enabled log:(NSMutableString *)log;
+/// 恢复首次操作前的底栏覆盖，保留其他灰度当前值。
 + (ZBResult *)restoreLog:(NSMutableString *)log;
 @end
 
@@ -125,15 +139,18 @@ int64_t ZBCloudDriveGrant(NSString *path);
 + (void)unlockLegacyLocks;
 @end
 
-#pragma mark - TikTok（com.zhiliaoapp.musically，48.3.0）
+#pragma mark - TikTok（com.zhiliaoapp.musically / com.ss.iphone.ugc.Ame，48.3.0）
 
 @interface ZBTikTokStore : NSObject
 /// 只读检查 TikTok 启动快照、Libra groupData 与辅助缓存状态（不写目标文件）。
 + (ZBResult *)inspectWithLog:(NSMutableString *)log;
++ (ZBResult *)inspectWithLog:(NSMutableString *)log bundle:(nullable NSString *)bundle;
 /// 同步启用/关闭：同一个 SQLite 事务内更新 groupData、persistDataKey 与 chunk/元数据。
 + (ZBResult *)setEnabled:(BOOL)enabled log:(NSMutableString *)log;
++ (ZBResult *)setEnabled:(BOOL)enabled bundle:(nullable NSString *)bundle log:(NSMutableString *)log;
 /// 按首次基线恢复两个玻璃开关；没有新基线时回退清理旧版遗留备份。
 + (ZBResult *)restoreLog:(NSMutableString *)log;
++ (ZBResult *)restoreLog:(NSMutableString *)log bundle:(nullable NSString *)bundle;
 @end
 
 #pragma mark - Facebook（com.facebook.Facebook，591.0.0 共享配置）
@@ -170,6 +187,17 @@ int64_t ZBCloudDriveGrant(NSString *path);
 + (ZBResult *)restoreLog:(NSMutableString *)log;
 @end
 
+#pragma mark - 腾讯视频（com.tencent.live4iphone，9.05.10 折叠屏身份覆盖）
+
+@interface ZBTencentVideoStore : NSObject
+/// 只读检查偏好键 iOS_folable_iphone_platform_str 是否与当前设备 hw.machine 匹配。
++ (ZBResult *)inspectWithLog:(NSMutableString *)log;
+/// enabled=YES 写入覆盖键为当前设备机型；NO 移除覆盖键（关闭但不还原）。
++ (ZBResult *)setEnabled:(BOOL)enabled log:(NSMutableString *)log;
+/// 按首次基线恢复该键原始状态（原值或移除）；基线绑定容器。
++ (ZBResult *)restoreLog:(NSMutableString *)log;
+@end
+
 #pragma mark - 企业微信（com.tencent.ww，5.0.16 Solarium 开关）
 
 @interface ZBWeComStore : NSObject
@@ -178,6 +206,19 @@ int64_t ZBCloudDriveGrant(NSString *path);
 /// enabled=YES 追加 WWKLegacyUIKitAppearanceForceEnabled=-1；NO 追加 1（强制回退旧外观）。
 + (ZBResult *)setEnabled:(BOOL)enabled log:(NSMutableString *)log;
 /// 还原企业微信外观为关闭状态（追加 ForceEnabled=1，保留后来追加的其他配置条目）。
++ (ZBResult *)restoreLog:(NSMutableString *)log;
+@end
+
+#pragma mark - Spotify（com.spotify.client，9.2.10 调研与实验性注入）
+
+@interface ZBSpotifyStore : NSObject
+/// 只读扫描 Spotify 数据容器与 App Group 容器，搜索 is_liquid_glass_tab_bar_enabled 等远程配置关键字，
+/// 将报告、文件清单与命中样本导出到本 App Documents/SpotifyProbe/；同时报告当前 RC 注入状态。
++ (ZBResult *)probeLog:(NSMutableString *)log;
+/// 实验性写入（enabled=NO 等价于 restoreLog）：备份后向 remote-config GranularConfiguration、
+/// PersistentCache properties.bin、NSURLCache 响应体与偏好 plist 写入底栏玻璃开关=true。
++ (ZBResult *)setEnabled:(BOOL)enabled log:(NSMutableString *)log;
+/// 按首次注入前保存的 manifest 与原始备份还原所有被写入文件。
 + (ZBResult *)restoreLog:(NSMutableString *)log;
 @end
 

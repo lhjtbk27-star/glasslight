@@ -1,6 +1,6 @@
 //
 //  ZBTikTokStore.m
-//  直板也要玻璃 —— TikTok 液态玻璃（com.zhiliaoapp.musically）
+//  直板也要玻璃 —— TikTok 液态玻璃（com.zhiliaoapp.musically / com.ss.iphone.ugc.Ame）
 //
 //  写入模型移植自 GlassAssistant 2.0.0 / 2.1.0（ssdsl0126，GPL-3.0-or-later，基于 WCDuoGlass）
 //  的 Sources/TikTokGlassStore.swift：
@@ -18,7 +18,8 @@
 #import <sys/stat.h>
 #import <unistd.h>
 
-static NSString *const kTTBundle = @"com.zhiliaoapp.musically";
+static NSString *const kTTGlobalBundle = @"com.zhiliaoapp.musically";
+static NSString *const kTTAmeBundle = @"com.ss.iphone.ugc.Ame";
 static NSString *const kTTDBRel = @"Library/AWEStorage/UnifyStorage.sqlite";
 static NSString *const kTTGroupKey = @"com.aweme.TTKLibraCommonManager.groupData";
 static NSString *const kTTStartupKey = @"com.aweme.abtestManager.persistDataKey";
@@ -391,20 +392,64 @@ static BOOL TTSetError(NSError **error, NSString *message) {
 
 #pragma mark 容器 / 备份
 
-+ (nullable NSString *)discoverContainerWithLog:(NSMutableString *)log error:(NSError **)error {
-    NSString *raw = [ZBBackend.shared containerForBundle:kTTBundle log:log];
-    if (!raw.length) {
-        TTSetError(error, @"未找到 TikTok，请先打开一次。");
-        return nil;
++ (NSArray<NSString *> *)supportedBundles {
+    return @[kTTGlobalBundle, kTTAmeBundle];
+}
+
+/// 按当前包名解析目标：显式传入包名时直接使用；为空时依次探测全球版与亚太版，
+/// 探测阶段仅走快速容器通道，避免未安装的包名触发 inode 扫描。
++ (nullable NSDictionary<NSString *, NSString *> *)resolveTargetWithLog:(NSMutableString *)log
+                                                        requestedBundle:(nullable NSString *)requestedBundle
+                                                                  error:(NSError **)error {
+    if (requestedBundle.length) {
+        NSString *raw = [ZBBackend.shared containerForBundle:requestedBundle log:log];
+        if (!raw.length) {
+            TTSetError(error, [NSString stringWithFormat:@"未找到 TikTok（%@），请先打开一次。", requestedBundle]);
+            return nil;
+        }
+        NSString *container = [self normalizedContainer:raw error:error];
+        if (!container) return nil;
+        [log appendFormat:@"包名：%@\n", requestedBundle];
+        return @{ @"bundle": requestedBundle, @"container": container };
     }
-    return [self normalizedContainer:raw error:error];
+    NSArray<NSString *> *bundles = [self supportedBundles];
+    NSMutableArray<NSDictionary<NSString *, NSString *> *> *hits = [NSMutableArray array];
+    for (NSString *candidate in bundles) {
+        NSMutableString *probeLog = [NSMutableString string];
+        NSString *raw = [ZBBackend.shared fastContainerForBundle:candidate log:probeLog];
+        if (!raw.length) continue;
+        NSString *container = [self normalizedContainer:raw error:nil];
+        if (!container) continue;
+        [hits addObject:@{ @"bundle": candidate, @"container": container }];
+    }
+    if (hits.count > 1) {
+        [log appendString:@"检测到多个 TikTok 版本："];
+        for (NSDictionary *hit in hits) [log appendFormat:@"%@ ", hit[@"bundle"]];
+        [log appendFormat:@"；当前使用 %@\n", hits.firstObject[@"bundle"]];
+    }
+    if (hits.count) {
+        [log appendFormat:@"包名：%@\n", hits.firstObject[@"bundle"]];
+        return hits.firstObject;
+    }
+    // 快速通道全未命中时保留原有完整定位（含 inode 扫描）兜底。
+    for (NSString *candidate in bundles) {
+        NSMutableString *probeLog = [NSMutableString string];
+        NSString *raw = [ZBBackend.shared containerForBundle:candidate log:probeLog];
+        if (!raw.length) continue;
+        NSString *container = [self normalizedContainer:raw error:error];
+        if (!container) return nil;
+        [log appendFormat:@"包名：%@\n", candidate];
+        return @{ @"bundle": candidate, @"container": container };
+    }
+    TTSetError(error, @"未找到 TikTok（全球版或亚太版），请先打开一次。");
+    return nil;
 }
 
 + (NSString *)backupDirectoryForRoot:(NSString *)root {
     return [ZBBackupDir(kTTBackupName) stringByAppendingPathComponent:root.lastPathComponent];
 }
 
-+ (nullable NSDictionary *)baselineForRoot:(NSString *)root error:(NSError **)error {
++ (nullable NSDictionary *)baselineForRoot:(NSString *)root bundle:(NSString *)bundle error:(NSError **)error {
     NSString *url = [[self backupDirectoryForRoot:root] stringByAppendingPathComponent:@"OriginalSettings.plist"];
     if (!ZBFileExists(url)) return nil;
     NSData *data = [NSData dataWithContentsOfFile:url];
@@ -416,7 +461,7 @@ static BOOL TTSetError(NSError **error, NSString *message) {
         return nil;
     }
     NSDictionary *record = parsed;
-    if (![record[@"container"] isEqual:root] || ![record[@"bundle"] isEqual:kTTBundle] ||
+    if (![record[@"container"] isEqual:root] || ![record[@"bundle"] isEqual:bundle] ||
         ![record[@"chunk"] isKindOfClass:NSData.class]) {
         TTSetError(error, @"TikTok 备份与当前安装不匹配。");
         return nil;
@@ -524,10 +569,16 @@ static BOOL TTSetError(NSError **error, NSString *message) {
 #pragma mark 检查
 
 + (ZBResult *)inspectWithLog:(NSMutableString *)log {
+    return [self inspectWithLog:log bundle:nil];
+}
+
++ (ZBResult *)inspectWithLog:(NSMutableString *)log bundle:(nullable NSString *)bundle {
     [log appendString:@"正在检查 TikTok 配置（只读，不写入任何文件）…\n"];
     NSError *error = nil;
-    NSString *container = [self discoverContainerWithLog:log error:&error];
-    if (!container) return ZBRes(NO, error.localizedDescription, log, nil);
+    NSDictionary<NSString *, NSString *> *target = [self resolveTargetWithLog:log requestedBundle:bundle error:&error];
+    if (!target) return ZBRes(NO, error.localizedDescription, log, nil);
+    NSString *currentBundle = target[@"bundle"];
+    NSString *container = target[@"container"];
     [log appendFormat:@"容器：%@\n", container];
 
     NSError *opError = nil;
@@ -575,7 +626,7 @@ static BOOL TTSetError(NSError **error, NSString *message) {
              (mode == TTCacheModeIndexed &&
               [auxiliary[@"main"] boolValue] == [state[@"main"] boolValue] &&
               [auxiliary[@"nonFullscreen"] boolValue] == [state[@"nonFullscreen"] boolValue]));
-        NSDictionary *saved = [self baselineForRoot:root error:err];
+        NSDictionary *saved = [self baselineForRoot:root bundle:currentBundle error:err];
         if (err && *err) return nil;
         NSString *encoding = [startup[@"encoding"] isKindOfClass:NSString.class] ? startup[@"encoding"] : @"unknown";
         NSString *modeName = mode == TTCacheModeIndexed ? @"indexed" : (mode == TTCacheModeCleared ? @"cleared" : @"inconsistent");
@@ -606,6 +657,7 @@ static BOOL TTSetError(NSError **error, NSString *message) {
     }
     return ZBRes(YES, message, log, @{
         @"enabled": @(enabled),
+        @"bundle": currentBundle ?: @"",
         @"container": snap[@"container"] ?: container,
         @"encoding": snap[@"encoding"] ?: @"unknown",
         @"cacheReady": @(cacheReady),
@@ -616,9 +668,9 @@ static BOOL TTSetError(NSError **error, NSString *message) {
 
 #pragma mark 写入 / 恢复
 
-+ (nullable NSString *)changeContainer:(NSString *)container operation:(TTOperation)operation
-                               enabled:(BOOL)enabledValue log:(NSMutableString *)log
-                                 error:(NSError **)error {
++ (nullable NSString *)changeContainer:(NSString *)container bundle:(NSString *)bundle
+                             operation:(TTOperation)operation enabled:(BOOL)enabledValue
+                                   log:(NSMutableString *)log error:(NSError **)error {
     __block NSString *resultMessage = nil;
     NSError *opError = nil;
     id result = [self accessContainer:container error:&opError block:^id _Nullable(NSString *root, NSError **err) {
@@ -664,7 +716,7 @@ static BOOL TTSetError(NSError **error, NSString *message) {
             }
             return nil;
         }
-        NSDictionary *saved = [self baselineForRoot:root error:err];
+        NSDictionary *saved = [self baselineForRoot:root bundle:bundle error:err];
         if (err && *err) return nil;
         BOOL restoring = operation == TTOperationRestore;
         if (restoring && !saved) {
@@ -739,7 +791,7 @@ static BOOL TTSetError(NSError **error, NSString *message) {
                        error:err]) return nil;
         NSMutableDictionary *record = [NSMutableDictionary dictionary];
         record[@"container"] = root;
-        record[@"bundle"] = kTTBundle;
+        record[@"bundle"] = bundle;
         record[@"groupPlaceholder"] = @(blob == nil);
         record[@"startupBlob"] = startupBlob;
         record[@"settingsBlob"] = settingsBlob;
@@ -760,7 +812,7 @@ static BOOL TTSetError(NSError **error, NSString *message) {
             if (![self savePlist:savedMut toURL:baselineURL error:err]) return nil;
         }
         NSMutableDictionary *journal = [NSMutableDictionary dictionaryWithDictionary:@{
-            @"pending": @YES, @"container": root, @"bundle": kTTBundle, @"date": NSDate.date
+            @"pending": @YES, @"container": root, @"bundle": bundle, @"date": NSDate.date
         }];
         NSURL *journalURL = [NSURL fileURLWithPath:[transaction stringByAppendingPathComponent:@"Transaction.plist"]];
         BOOL (^saveJournal)(NSError **) = ^BOOL(NSError **journalError) {
@@ -888,39 +940,54 @@ static BOOL TTSetError(NSError **error, NSString *message) {
 }
 
 + (ZBResult *)setEnabled:(BOOL)enabled log:(NSMutableString *)log {
+    return [self setEnabled:enabled bundle:nil log:log];
+}
+
++ (ZBResult *)setEnabled:(BOOL)enabled bundle:(nullable NSString *)bundle log:(NSMutableString *)log {
     [log appendString:enabled ? @"正在开启 TikTok 液态玻璃…\n" : @"正在关闭 TikTok 液态玻璃…\n"];
     NSError *error = nil;
-    NSString *container = [self discoverContainerWithLog:log error:&error];
-    if (!container) return ZBRes(NO, error.localizedDescription, log, nil);
+    NSDictionary<NSString *, NSString *> *target = [self resolveTargetWithLog:log requestedBundle:bundle error:&error];
+    if (!target) return ZBRes(NO, error.localizedDescription, log, nil);
+    NSString *currentBundle = target[@"bundle"];
+    NSString *container = target[@"container"];
     [log appendFormat:@"容器：%@\n", container];
-    NSString *message = [self changeContainer:container operation:TTOperationSetEnabled
+    NSString *message = [self changeContainer:container bundle:currentBundle operation:TTOperationSetEnabled
                                       enabled:enabled log:log error:&error];
-    if (!message) return ZBRes(NO, error.localizedDescription, log, @{@"enabled": @NO});
-    ZBResult *check = [self inspectWithLog:log];
+    if (!message) return ZBRes(NO, error.localizedDescription, log, @{@"enabled": @NO, @"bundle": currentBundle ?: @""});
+    ZBResult *check = [self inspectWithLog:log bundle:currentBundle];
     if (check.ok) {
         return ZBRes(YES, message, log, check.info);
     }
     return ZBRes(YES, [message stringByAppendingFormat:@"\n配置已写入，但重新检测失败：%@", check.message],
-                 log, @{@"enabled": @(enabled)});
+                 log, @{@"enabled": @(enabled), @"bundle": currentBundle ?: @""});
 }
 
 + (ZBResult *)restoreLog:(NSMutableString *)log {
+    return [self restoreLog:log bundle:nil];
+}
+
++ (ZBResult *)restoreLog:(NSMutableString *)log bundle:(nullable NSString *)bundle {
     [log appendString:@"正在恢复 TikTok 原始配置…\n"];
     NSError *error = nil;
-    NSString *container = [self discoverContainerWithLog:log error:&error];
+    NSDictionary<NSString *, NSString *> *target = [self resolveTargetWithLog:log requestedBundle:bundle error:&error];
+    NSString *currentBundle = target[@"bundle"];
+    NSString *container = target[@"container"];
     if (container) {
+        [log appendFormat:@"容器：%@\n", container];
         NSString *baseline = [[self backupDirectoryForRoot:container] stringByAppendingPathComponent:@"OriginalSettings.plist"];
         if (ZBFileExists(baseline)) {
-            NSString *message = [self changeContainer:container operation:TTOperationRestore
+            NSString *message = [self changeContainer:container bundle:currentBundle operation:TTOperationRestore
                                               enabled:NO log:log error:&error];
             if (!message) return ZBRes(NO, error.localizedDescription, log, @{@"enabled": @YES});
-            ZBResult *check = [self inspectWithLog:log];
+            ZBResult *check = [self inspectWithLog:log bundle:currentBundle];
             if (check.ok) return ZBRes(YES, message, log, check.info);
             return ZBRes(YES, [message stringByAppendingFormat:@"\n配置已恢复，但重新检测失败：%@", check.message],
                          log, @{@"enabled": @NO});
         }
     }
-    if ([self hasLegacyBackupFiles]) return [self legacyRestoreLog:log];
+    if ([self hasLegacyBackupFiles]) {
+        return [self legacyRestoreLog:log bundle:(bundle.length ? bundle : kTTGlobalBundle)];
+    }
     return ZBRes(NO, @"当前 TikTok 安装还没有原始设置备份。", log, @{@"enabled": @NO});
 }
 
@@ -1039,9 +1106,9 @@ static BOOL TTSetError(NSError **error, NSString *message) {
     return verified;
 }
 
-+ (ZBResult *)legacyRestoreLog:(NSMutableString *)log {
++ (ZBResult *)legacyRestoreLog:(NSMutableString *)log bundle:(NSString *)bundle {
     ZBBackend *be = [ZBBackend shared];
-    NSString *container = [be containerForBundle:kTTBundle log:log];
+    NSString *container = [be containerForBundle:bundle log:log];
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *backupDir = ZBBackupDir(kTTBackupName);
     NSArray *manifest = [NSArray arrayWithContentsOfFile:[self manifestPath]];

@@ -24,7 +24,7 @@ Bundle ID: com.vct.glassforslabs
    许可证：GPL-3.0-or-later（基于 WCDuoGlass）
    本工具的 TikTok 底栏事务写入与 NSKeyedArchiver / bplist + ttzip(Zstandard) 编解码
    （TikTokCodec、TikTokGlassStore 的写入与备份模型）、Facebook 共享配置覆盖模块、
-   Instagram 账号覆盖模块，以及零登记索引与 settings 缓存同步兼容移植自 GlassAssistant 2.0.0 / 2.1.0，并保留原有 GPL 声明。
+   Instagram 账号覆盖模块、Messenger 底栏交互与液态玻璃灰度覆盖模块（并参考 Facebook 的 adminMc 参数映射校验）、X 12.53 七项液态玻璃灰度与官方高光入口（XFeatureArchive / XGlassStore），以及零登记索引与 settings 缓存同步兼容移植自 GlassAssistant 2.0.0 / 2.1.0（build 36），并保留原有 GPL 声明。
    该仓库同时内置 facebook/zstd 1.5.7 单文件静态库（BSD 许可，许可证原文随源码放在
    Sources/Core/ObjC/Vendor/Zstd/LICENSE），用于 ttzip 压缩归档的编解码。
 
@@ -51,7 +51,7 @@ Bundle ID: com.vct.glassforslabs
 
 数据与资源：
 - 目标应用 QQ、微信、X、京东、微博、淘宝、哔哩哔哩、大众点评、小红书、TikTok、
-  Facebook、Instagram、YouTube 的名称与标识归各自权利人所有。
+  Facebook、Messenger、Instagram、YouTube、腾讯视频、Spotify 的名称与标识归各自权利人所有。
 - App 图标使用各应用在 App Store 的官方商品图，仅用于标识对应应用；
   应用主图标由用户提供的图片生成；QQ 动画资源清单沿用玻璃助手公开资源说明
   （来源 QQ 9.3.90.610），相关权利属于各自权利人。
@@ -60,6 +60,6 @@ Bundle ID: com.vct.glassforslabs
 未纳入说明：
 - GestaltX：按要求未纳入本应用。
 - 拼多多、美团：相关模块在当前环境下无法使用，未纳入本应用。
-- 当前版本已启用：哔哩哔哩、大众点评、微信、企业微信、QQ、小红书、淘宝、微博、京东、X、TikTok、Facebook、Instagram、YouTube 液态玻璃配置读写。
+- 当前版本已启用：哔哩哔哩、大众点评、微信、企业微信、QQ、小红书、淘宝、微博、京东、X、TikTok、Facebook、Instagram、YouTube、腾讯视频 液态玻璃配置读写。
 
 请勿将本工具用于商业倒卖。使用前请完全退出目标 App，并自行承担修改本地配置的风险。

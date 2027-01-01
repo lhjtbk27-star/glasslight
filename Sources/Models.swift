@@ -34,7 +34,7 @@ struct GlassApp: Identifiable {
     var isReadOnlyCheck: Bool { false }
     static let supportedIDs: Set<String> = [
         "wechat", "taobao", "xhs", "weibo", "qq", "bilibili", "dianping",
-        "jd", "x", "wecom", "tiktok", "facebook", "instagram", "youtube",
+        "jd", "x", "wecom", "tiktok", "facebook", "instagram", "youtube", "tencentvideo",
     ]
 
     /// 需显式传给核心的目标包名（哔哩哔哩国内/国际共用模块，缺配置核心会报错）。
@@ -58,6 +58,8 @@ struct GlassApp: Identifiable {
             return "请先完全退出 Instagram，设置后再重新打开。按账号单独设置：多账号时先在下方选对账号再开关；没找到账号配置时，先登录 Instagram 打开一次首页。"
         case "youtube":
             return "请先完全退出 YouTube，设置后再重新打开。若未生效，先确认已安装并启动过一次当前版本 YouTube。"
+        case "tencentvideo":
+            return "请谨慎开启：腾讯视频界面适配存在较多问题，导航、首页、播放器等多个页面可能出现布局错乱或功能异常。开启前请完全退出腾讯视频，写入后重新打开才生效；出现异常时关闭开关即可还原。"
         default:
             return "请先完全退出\(name)，设置后再重新打开。目标 App 还在后台时改配置，旧配置会被写回。"
         }
@@ -74,12 +76,13 @@ struct GlassApp: Identifiable {
         case "bilibili": return "改写 dd_core_data.plist 的自适应布局开关并写入本机机型兼容项（国内版）。写入前校验结构，失败自动回滚；备份保存在哔哩哔哩容器内的 dd_core_data.glassbackup.plist。"
         case "dianping": return "定位 Halo 配置，把首页液态玻璃底栏开关 enable_home_liquid_tabbar 改为 true。写入前备份原文件到本 App 的 Documents/Backups/DP，补丁后冻结目标文件，还原时自动解冻。"
         case "jd": return "同时写入主题缓存、灰度文件与偏好导航字典三处配置，开启玻璃导航。开启时锁定灰度文件防京东写回；不区分登录账号。关闭写入关闭值，还原恢复首次保存的原始字段。"
-        case "x": return "按 X 的 feature switch 读取链改写当前账号的 override 配置，开启液态玻璃主开关（不启用子开关）。每个 X 账号独立，切换账号后请重新检查；写入后重新打开 X 生效。"
+        case "x": return "按 X 12.53 实现：按账号写入七项液态玻璃灰度与兼容字符串，并开放官方高光入口（高光本身默认关闭，可在 X 的「设置和隐私 → 外观」中开启）。每个 X 账号独立，切换账号后请回本页重新检查并补齐设置；写入后重新打开 X 生效。"
         case "wecom": return "企业微信在非折叠屏会强制回退旧外观；本模块写入关闭回退的标记，保留系统原生液态玻璃底栏。首次写入前备份原始配置到本 App 的 Documents/Backups/WeCom；关闭/还原时追加关闭值，保留企业微信后来追加的其他条目。"
-        case "tiktok": return "按 TikTok 48.3.0 底栏液态玻璃配置写入：在同一个 SQLite 事务内同步 UnifyStorage 的 Libra groupData、abtest 启动快照与 settings 三条记录中的底栏玻璃开关，并同步辅助 chunk 文件；只改目标布尔键，保留其他实验。首次操作保存基线备份，写入后回读校验，失败自动回滚。写入模型移植自 GlassAssistant（GPL-3.0-or-later）。"
+        case "tiktok": return "支持 TikTok 全球版与亚太版。按 TikTok 48.3.0 底栏液态玻璃配置写入：在同一个 SQLite 事务内同步 UnifyStorage 的 Libra groupData、abtest 启动快照与 settings 三条记录中的底栏玻璃开关，并同步辅助 chunk 文件；只改目标布尔键，保留其他实验。首次操作保存基线备份，写入后回读校验，失败自动回滚。写入模型移植自 GlassAssistant（GPL-3.0-or-later）。"
         case "facebook": return "按 Facebook 591.0.0 实现：自动识别共享 AppGroup 容器，只合并 mobileconfig 覆盖文件中底栏相关的两个参数（开启写 true、关闭写 false），保留其他灰度参数。首次修改前保存原始覆盖基线到本 App 的 Documents/Backups/Facebook，还原时只还原这两项。作用于当前安装的全部账号；带 Home 键设备仍受 Facebook 自身设备判断限制。写入模型移植自 GlassAssistant（GPL-3.0-or-later）。"
         case "instagram": return "按 Instagram 459.1.0 实现：自动识别共享 AppGroup 容器与各账号配置，只合并底栏样式参数（2 = 系统原生样式，1 = Instagram 自制样式，0 = 关闭），本地覆盖优先于服务端缓存。每个账号单独设置，首次操作前保存该账号基线到本 App 的 Documents/Backups/Instagram，还原时只还原该账号的底栏覆盖。写入模型移植自 GlassAssistant（GPL-3.0-or-later）。"
         case "youtube": return "按 YouTube 21.51.1 实现：定位 ColdConfig 归档，只替换其中两个液态玻璃实验标志（开启 + clear 风格），其余实验与缓存原样保留，不冻结文件。效果作用于播放器控制栏、迷你播放器等毛玻璃组件；首页底部导航是自绘模糊，不在本次范围。首次开启前保存原始标志与归档到本 App 的 Documents/Backups/YouTube，写入后回读校验，失败自动回滚。"
+        case "tencentvideo": return "按腾讯视频 9.05.10 实现：写入折叠屏身份覆盖键，让腾讯视频把本机识别为折叠屏 iPhone，启用系统原生液态玻璃底栏（需 iOS 26 及以上）。开启时锁定偏好文件防止被写回，锁定期间腾讯视频其他设置可能无法保存；关闭/还原时解锁并按首次基线恢复原始设置。界面适配存在较多问题，请谨慎开启。"
         default: return ""
         }
     }
@@ -89,12 +92,13 @@ struct GlassApp: Identifiable {
         case "wechat": return ["数据位置：微信容器 Library/Caches/<账号哈希>/mmexpt", "实验键：clicfg_ios26_redesign_enabled", "开启后锁定缓存防回写；关闭时解锁并还原"]
         case "xhs": return ["断网开启、断网启动确认玻璃后，先完全退出小红书再恢复网络", "配置被服务端同步写回后状态会显示“已被写回”，断网重新开启即可", "小红书升级后先打开一次新版并完全退出再写入", "更改模式后，关闭再开启才会生效"]
         case "qq": return ["按 QQ 号分别设置，换号后需重新检查", "QQ 9.3.95 需 iOS 27 及以上、非 SE 机型"]
-        case "x": return ["各账号单独设置，切换账号后请重新检查"]
+        case "x": return ["按 X 12.53 七项灰度设置，各账号单独设置，切换账号后请重新检查", "官方高光入口已开放，默认关闭，在 X 设置和隐私 → 外观中开启"]
         case "bilibili": return ["仅国内版；与国际版配置互相独立", "开启后完全退出再重新打开生效"]
-        case "tiktok": return ["按 TikTok 48.3.0 实现，版本差太多可能不生效", "首次操作保存基线，失败自动回滚", "操作前完全退出 TikTok，操作后重新打开"]
+        case "tiktok": return ["支持全球版与亚太版，按 48.3.0 实现，版本差太多可能不生效", "首次操作保存基线，失败自动回滚", "操作前完全退出 TikTok，操作后重新打开"]
         case "facebook": return ["作用于当前安装的全部账号", "只改底栏两个参数，保留其他灰度", "带 Home 键设备仍受 Facebook 设备判断限制"]
         case "instagram": return ["按账号单独设置，多账号先选对账号", "样式：系统原生（默认）或 Instagram 自制，改样式后关闭再开启生效", "没找到账号配置时先登录并打开一次首页"]
         case "youtube": return ["作用于播放器控制栏等毛玻璃组件，首页底栏不在范围", "不冻结文件，配置被写回时重新开启即可", "未生效时先启动一次当前版本 YouTube 再操作"]
+        case "tencentvideo": return ["界面适配问题较多，多个页面可能布局或功能异常，请谨慎开启", "需 iOS 26 及以上，按腾讯视频 9.05.10 适配", "开启时锁定偏好文件，期间其他设置可能无法保存；关闭/还原自动解锁", "出现异常时关闭开关即可还原"]
         default: return ["关闭时优先恢复原始设置", "操作前完全退出目标 App，操作后重新打开"]
         }
     }
@@ -116,6 +120,7 @@ extension GlassApp {
         .init(id: "facebook",name: "Facebook", subtitle: "浮动玻璃底栏",   symbol: "f.circle.fill",       tint: .blue,   state: .off),
         .init(id: "instagram",name: "Instagram",subtitle: "按账号设置",    symbol: "camera.fill",         tint: .pink,   state: .off),
         .init(id: "youtube", name: "YouTube",  subtitle: "播放器毛玻璃",   symbol: "play.rectangle.fill", tint: .red,    state: .off),
+        .init(id: "tencentvideo", name: "腾讯视频", subtitle: "原生玻璃底栏 · 谨慎开启", symbol: "tv.fill", tint: .blue, state: .off),
     ]
 
     // 探索页只放待验证可解锁的候选（2026-12-21 核查）：QQ 音乐官方已适配直板
@@ -124,7 +129,6 @@ extension GlassApp {
     static let candidates: [GlassApp] = [
         .init(id: "meituan", name: "美团",       subtitle: "Duo 已适配 · 优先验证", symbol: "fork.knife",   tint: .yellow, state: .candidate),
         .init(id: "netease", name: "网易云音乐", subtitle: "Duo 已适配 · 待验证", symbol: "cloud.fill",   tint: .red,    state: .candidate),
-        .init(id: "tencentvideo", name: "腾讯视频", subtitle: "导航层已重做 · 待验证", symbol: "tv.fill", tint: .blue, state: .candidate),
         .init(id: "dingtalk",name: "钉钉",       subtitle: "深度适配 · 第二档",   symbol: "bell.fill",    tint: .blue,   state: .candidate),
         .init(id: "feishu",  name: "飞书",       subtitle: "深度适配 · 第二档",   symbol: "paperplane.fill", tint: .teal, state: .candidate),
         .init(id: "wps",     name: "WPS",        subtitle: "深度适配 · 第二档",   symbol: "doc.fill",     tint: .red,    state: .candidate),

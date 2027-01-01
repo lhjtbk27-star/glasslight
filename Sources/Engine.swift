@@ -276,6 +276,7 @@ final class GlassStore: ObservableObject {
         "jd": "JD", "weibo": "WBDuoGlass", "taobao": "Taobao",
         "dianping": "DP", "xhs": "XHS", "tiktok": "TikTok",
         "facebook": "Facebook", "instagram": "Instagram", "youtube": "YouTube",
+        "tencentvideo": "TencentVideo",
     ]
 
     func refreshBackups() {

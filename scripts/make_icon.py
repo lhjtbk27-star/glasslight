@@ -135,7 +135,7 @@ OVERRIDES = {
     "dianping": "https://img01.yzcdn.cn/upload_files/2023/12/11/FjKqnMzUATfkfH1ET5zue36VOUil.png",
     "taobao": "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource221/v4/8a/e7/ed/8ae7edcf-88a1-2aa5-111f-9b56afab4428/Placeholder.mill/400x400bb-75.webp",
     "netease": "https://img.95262.com/images/36/2f/26ce84f784563e49000ca7c14d6d6ad796e62f36.png",
-    "tencentvideo": "https://tse2-mm.cn.bing.net/th/id/OIP-C.pLAYcaw1itJrBL6Q9VtD5QHaHa",
+    "tencentvideo": "https://raw.githubusercontent.com/VincentGan260/GlassForSlabs/main/Resources/AppIcons/tencentvideo.png",
 }
 
 def _to_png(blob):

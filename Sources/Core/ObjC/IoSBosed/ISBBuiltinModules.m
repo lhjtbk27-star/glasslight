@@ -34,7 +34,6 @@
     @autoreleasepool {
         ISB_REGISTER_STD(@"qq",     @"com.tencent.mqq",          ZBQQStore);
         ISB_REGISTER_STD(@"wechat", @"com.tencent.xin",          ZBWeChatStore);
-        ISB_REGISTER_STD(@"x",      @"com.atebits.Tweetie2",     ZBXStore);
         ISB_REGISTER_STD(@"jd",     @"com.360buy.jdmobile",      ZBJDStore);
         ISB_REGISTER_STD(@"weibo",  @"com.sina.weibo",           ZBWeiboStore);
         ISB_REGISTER_STD(@"taobao", @"com.taobao.taobao4iphone", ZBTaobaoStore);
@@ -87,18 +86,22 @@
                 return [ZBXHSStore inspectWithLog:log];
             }];
 
-        // TikTok：同一事务同步 groupData / persistDataKey 与 chunk / __metadata；
+        // TikTok：全球版 / 亚太版同逻辑、不同包名；按 ctx.bundleID 或当前已安装版本解析包名。
+        // 同一事务同步 groupData / persistDataKey 与 chunk / __metadata；
         // 支持「关闭但不还原」（无基线时写 false），还原按首次基线逐键恢复。
-        [ISBModuleRegistry registerModuleID:@"tiktok" bundleIDs:@[@"com.zhiliaoapp.musically"] supportsDisable:YES
+        [ISBModuleRegistry registerModuleID:@"tiktok"
+                                bundleIDs:@[@"com.zhiliaoapp.musically", @"com.ss.iphone.ugc.Ame"]
+                          supportsDisable:YES
             handler:^ISBResult *(ISBAction action, ISBContext *ctx) {
                 NSMutableString *log = ctx.log;
+                NSString *bundle = ctx.bundleID;
                 switch (action) {
-                    case ISBActionInspect: return [ZBTikTokStore inspectWithLog:log];
-                    case ISBActionEnable:  return [ZBTikTokStore setEnabled:YES log:log];
-                    case ISBActionDisable: return [ZBTikTokStore setEnabled:NO log:log];
-                    case ISBActionRestore: return [ZBTikTokStore restoreLog:log];
+                    case ISBActionInspect: return [ZBTikTokStore inspectWithLog:log bundle:bundle];
+                    case ISBActionEnable:  return [ZBTikTokStore setEnabled:YES bundle:bundle log:log];
+                    case ISBActionDisable: return [ZBTikTokStore setEnabled:NO bundle:bundle log:log];
+                    case ISBActionRestore: return [ZBTikTokStore restoreLog:log bundle:bundle];
                 }
-                return [ZBTikTokStore inspectWithLog:log];
+                return [ZBTikTokStore inspectWithLog:log bundle:bundle];
             }];
 
         // Facebook：只合并 mc_overrides.json 中组 80843 的参数 0、139。
@@ -112,6 +115,19 @@
                     case ISBActionRestore: return [ZBFacebookStore restoreLog:log];
                 }
                 return [ZBFacebookStore inspectWithLog:log];
+            }];
+
+        // X：按账号写入七项液态玻璃灰度与官方高光入口；当前登录账号同步本机偏好。
+        [ISBModuleRegistry registerModuleID:@"x" bundleIDs:@[@"com.atebits.Tweetie2"] supportsDisable:YES
+            handler:^ISBResult *(ISBAction action, ISBContext *ctx) {
+                NSMutableString *log = ctx.log;
+                switch (action) {
+                    case ISBActionInspect: return [ZBXStore inspectLog:log account:ctx.account];
+                    case ISBActionEnable:  return [ZBXStore setEnabled:YES account:ctx.account log:log];
+                    case ISBActionDisable: return [ZBXStore setEnabled:NO account:ctx.account log:log];
+                    case ISBActionRestore: return [ZBXStore restoreLog:log account:ctx.account];
+                }
+                return [ZBXStore inspectLog:log account:ctx.account];
             }];
 
         // Instagram：按账号写入本地底栏覆盖；variant 0 = 系统原生样式 2（默认），1 = Instagram 样式 1。
@@ -131,6 +147,27 @@
         // YouTube：改写 ColdConfig 的 enableLiquidGlassEffect / liquidGlassEffectStyle 实验标志；
         // 支持「关闭但不还原」，还原按首次基线恢复标志值并保留其他最新配置。
         ISB_REGISTER_STD(@"youtube", @"com.google.ios.youtube", ZBYouTubeStore);
+
+        // 腾讯视频：写入覆盖键让 isFoldableIPhone 判定为真，走 iPhone Duo 原生系统底栏路径；
+        // disable 移除覆盖键（关闭但不还原），restore 按首次基线恢复原键状态。
+        ISB_REGISTER_STD(@"tencentvideo", @"com.tencent.live4iphone", ZBTencentVideoStore);
+
+        // Messenger：只合并共享容器 mobileconfig/mc_overrides.json 中组 102680 的参数 176。
+        ISB_REGISTER_STD(@"messenger", @"com.facebook.Messenger", ZBMessengerStore);
+
+        // Spotify：inspect 只读扫描容器并导出调优报告；enable 实验性注入 RC/缓存/偏好底栏玻璃开关；
+        // supportsDisable=NO，关闭时先走 restore 按 manifest 备份还原（disable 分支也兜底为 setEnabled:NO→restore）。
+        [ISBModuleRegistry registerModuleID:@"spotify" bundleIDs:@[@"com.spotify.client"] supportsDisable:NO
+            handler:^ISBResult *(ISBAction action, ISBContext *ctx) {
+                NSMutableString *log = ctx.log;
+                switch (action) {
+                    case ISBActionInspect: return [ZBSpotifyStore probeLog:log];
+                    case ISBActionEnable:  return [ZBSpotifyStore setEnabled:YES log:log];
+                    case ISBActionDisable: return [ZBSpotifyStore setEnabled:NO log:log];
+                    case ISBActionRestore: return [ZBSpotifyStore restoreLog:log];
+                }
+                return [ZBSpotifyStore probeLog:log];
+            }];
     }
 }
 
